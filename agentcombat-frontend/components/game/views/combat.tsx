@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 import {
   combatWsUrl, pvpWsUrl, loadSettings, saveSettings, sfx, haptic,
-  type CombatSettings, type OpponentInfo, type RewardInfo, type ServerMsg,
+  type CombatSettings, type Effect, type OpponentInfo, type RewardInfo, type ServerMsg,
   type StakeInfo, type StateMsg,
 } from '@/lib/combat-client';
 import { onchain } from '@/lib/actions';
@@ -13,14 +13,14 @@ import { fmtAmount } from '@/lib/price';
 import { formatEther, parseEther } from 'viem';
 import { toast } from 'sonner';
 import { PERSONALITY_NAMES, type Agent } from '@/lib/types';
-import { AVATARS, DEFAULT_FIGHTER, HOUSE_FIGHTERS } from '@/lib/avatars';
+import { AVATARS, DEFAULT_FIGHTER, TRAINING_OPPONENT } from '@/lib/avatars';
 import { api } from '@/lib/api';
 import { useWallet } from '@/lib/wallet';
 import { Button } from '@/components/ui/button';
 import { Slider } from '@/components/ui/slider';
 import { Switch } from '@/components/ui/switch';
 import Link from 'next/link';
-import { Settings, X, Swords, Shield, Star, ChevronUp, ChevronLeft, ChevronRight, ChevronsUp, Coins, Loader2, Flame, ArrowRight, Check, Dumbbell } from 'lucide-react';
+import { Settings, X, Swords, Shield, Star, ChevronUp, ChevronLeft, ChevronRight, ChevronsUp, Coins, Loader2, Flame, ArrowRight, Check, Dumbbell, Sparkles } from 'lucide-react';
 import { useLandscapeGameMode } from '@/lib/game-mode';
 import { FighterStage, type FighterStageHandle } from '@/components/game/fighter-stage';
 import { PixelFx, type PixelFxHandle } from '@/components/game/pixel-fx';
@@ -115,6 +115,45 @@ function FighterCard({ skin, flip }: { skin?: string; flip?: boolean }) {
   );
 }
 
+/** Shown under the bars while they last. 'ambush' is Nyx's stored critical. */
+const EFFECTS: Record<Effect, [string, string]> = {
+  armor: ['ARMOR', '#ffa62b'], riposte: ['RIPOSTE', '#2f8dff'], poison: ['POISON', '#a3f01c'],
+  rage: ['RAGE', '#ff3b2e'], shadow: ['HIDDEN', '#9cf01e'], ambush: ['CRIT READY', '#9cf01e'],
+  slow: ['FROZEN', '#7cc8ff'], hex: ['HEXED', '#c05cff'], heal: ['HEALING', '#ffd24a'],
+};
+
+/** Pick a fighter. `ids` are the ones on offer. */
+function FighterPicker({ ids, value, onChange }: {
+  ids: string[]; value: string; onChange: (id: string) => void;
+}) {
+  const def = AVATARS[value];
+  return (
+    <div>
+      <div className="mb-1.5 font-display text-[10px] tracking-widest text-muted-foreground">
+        YOUR FIGHTER
+      </div>
+      <div className="grid grid-cols-6 gap-1.5">
+        {ids.map((id) => (
+          <button key={id} onClick={() => onChange(id)} aria-label={AVATARS[id].name}
+            aria-pressed={id === value}
+            className={cn('aspect-square overflow-hidden rounded-lg border-2',
+              id === value ? 'border-primary' : 'border-border opacity-70 hover:opacity-100')}>
+            <FighterCard skin={id} />
+          </button>
+        ))}
+      </div>
+      {def && ids.includes(value) && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          <b className="font-display" style={{ color: def.color }}>{def.name} · {def.ability.name}</b>
+          <br />{def.ability.desc}
+          <br /><b className="font-display text-warning">SUPER · {def.super.name}</b>
+          <br />{def.super.desc}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /**
  * The arena. `tutorial` runs the exact same fight — same server, same
  * engine, same controls — with a weak bot and a coaching overlay driven
@@ -139,11 +178,20 @@ export function CombatView({ tutorial = false, pvp = false }: {
   const [result, setResult] = useState<{ winner: number; win_reason?: string; log: any; reward?: RewardInfo; stake?: StakeInfo } | null>(null);
   const [floats, setFloats] = useState<FloatingNum[]>([]);
   const [shake, setShake] = useState(false);
+  /** the super on screen: its name card, or the knockout it just scored */
+  const [cine, setCine] = useState<{ slot: 0 | 1; fighter: string; finish: boolean; id: number } | null>(null);
+  const cineTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastSuper = useRef<[string, string]>(['', '']);
   const [flash, setFlash] = useState<0 | 1 | null>(null);
   const [botPersonality, setBotPersonality] = useState(1);
   const [difficulty, setDifficulty] = useState(55);
   const [myAgents, setMyAgents] = useState<Agent[]>([]);
   const [agentId, setAgentId] = useState<number | null>(null);
+  /** picked by hand; until then it's whoever the agent has equipped */
+  const [picked, setPicked] = useState<string | null>(null);
+  /** fighters this wallet has bought; null while loading */
+  const [owned, setOwned] = useState<string[] | null>(null);
+  const [ownedFailed, setOwnedFailed] = useState(false);
   const [stake, setStake] = useState('');           // in tokens; '' = free play
   const [showKeypad, setShowKeypad] = useState(false);
   const [escrowBotId, setEscrowBotId] = useState<number>(0);
@@ -226,6 +274,20 @@ export function CombatView({ tutorial = false, pvp = false }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connected, address]);
 
+  // Multiplayer is limited to bought fighters. The server checks too.
+  const loadOwned = useCallback(() => {
+    setOwned(null);
+    setOwnedFailed(false);
+    if (!pvp || !address) return;
+    api.inventory(address)
+      .then((r) => {
+        const have = new Set(r.items.map((i) => i.item_id));
+        setOwned(Object.keys(AVATARS).filter((id) => have.has(id)));
+      })
+      .catch(() => setOwnedFailed(true));
+  }, [pvp, address]);
+  useEffect(loadOwned, [loadOwned]);
+
   // A stake that didn't settle live is retried by the backend. Poll until
   // it lands so the player sees the payout arrive instead of being left
   // staring at "settling on-chain…" forever.
@@ -249,10 +311,12 @@ export function CombatView({ tutorial = false, pvp = false }: {
   }, [phase, result?.stake, address, symbol]);
 
   const chosen = myAgents.find((a) => a.token_id === agentId);
-  const mySkin = chosen?.skin;
-  // In PvP the right-hand fighter is a real player, not "BOT"
+  const roster = pvp ? owned ?? [] : Object.keys(AVATARS);
+  const fighter = [picked, chosen?.skin].find((id) => id && roster.includes(id))
+    ?? roster[0] ?? '';
+  const mySkin = tutorial ? DEFAULT_FIGHTER : fighter;
   const oppName = opponent?.name ?? 'BOT';
-  const oppSkin = pvp ? opponent?.skin : HOUSE_FIGHTERS[tutorial ? 0 : botPersonality];
+  const oppSkin = tutorial ? TRAINING_OPPONENT : opponent?.skin;
 
   const update = (patch: Partial<CombatSettings>) =>
     setSettings((s) => { const next = { ...s, ...patch }; saveSettings(next); return next; });
@@ -299,6 +363,14 @@ export function CombatView({ tutorial = false, pvp = false }: {
           if (e.jumped) addFloat(victim, 'DODGED!', 'text-success text-base');
           else addFloat(self, 'MISS', 'text-muted-foreground text-[10px]');
           break;
+        case 'skill': {
+          const def = AVATARS[e.fighter];
+          sfx.skill(vol);
+          addFloat(self, `${(def?.ability.name ?? 'Skill').toUpperCase()}!`, self === 0 ? 'text-primary text-base' : 'text-accent text-base');
+          burstAt(self, 'spawn', 1);
+          if (settings.haptics) haptic([15, 20, 30]);
+          break;
+        }
         case 'jump':
           sfx.jump(vol);
           break;
@@ -313,7 +385,12 @@ export function CombatView({ tutorial = false, pvp = false }: {
         // ---- special / super ----
         case 'super_start':
           sfx.windup(vol);
-          addFloat(e.who as 0 | 1, 'SUPER!', 'text-warning text-xl');
+          lastSuper.current[self] = e.fighter ?? '';
+          if (AVATARS[e.fighter]) {
+            setCine({ slot: self, fighter: e.fighter, finish: false, id: ++floatId.current });
+            if (cineTimer.current) clearTimeout(cineTimer.current);
+            cineTimer.current = setTimeout(() => setCine(null), 1150);
+          } else addFloat(self, 'SUPER!', 'text-warning text-xl');
           burstAt(e.who as 0 | 1, 'spawn', 1.4);
           if (settings.haptics) haptic([30, 30, 30]);
           break;
@@ -343,6 +420,11 @@ export function CombatView({ tutorial = false, pvp = false }: {
           sfx.ko(vol);
           burstAt(self, 'ko', 1);
           punchImpact(true);
+          // `who` fell; the other one's super did it
+          if (e.by === 'super' && AVATARS[lastSuper.current[victim]]) {
+            if (cineTimer.current) clearTimeout(cineTimer.current);
+            setCine({ slot: victim, fighter: lastSuper.current[victim], finish: true, id: ++floatId.current });
+          }
           if (settings.haptics) haptic([80, 60, 120]);
           break;
       }
@@ -359,10 +441,12 @@ export function CombatView({ tutorial = false, pvp = false }: {
   const finish = useCallback((msg: Extract<ServerMsg, { kind: 'result' }>) => {
     cancelResult();
     setResult(msg);
+    // a super knockout gets time for its finish
+    const last = msg.log?.trace?.at?.(-1);
     resultTimer.current = setTimeout(() => {
       resultTimer.current = null;
       setPhase('result');
-    }, 1700);
+    }, last?.kind === 'ko' && last.by === 'super' ? 3200 : 1700);
   }, [cancelResult]);
 
   /** Enter the live PvP queue (or a private room, if a code is given). */
@@ -380,6 +464,7 @@ export function CombatView({ tutorial = false, pvp = false }: {
 
     const params: Record<string, string | number> = { wallet: address };
     if (agentId !== null) params.agent_id = agentId;
+    params.fighter = fighter;
     if (code) params.room = code;
 
     const ws = new WebSocket(pvpWsUrl(params));
@@ -416,7 +501,7 @@ export function CombatView({ tutorial = false, pvp = false }: {
       if (resultTimer.current) return;
       setPhase((p) => (p === 'result' ? p : 'setup'));
     };
-  }, [address, agentId, vol, handleEvents, activate, burstAt, finish, cancelResult]);
+  }, [address, agentId, fighter, vol, handleEvents, activate, burstAt, finish, cancelResult]);
 
   const leaveQueue = useCallback(() => {
     wsRef.current?.close();
@@ -429,6 +514,7 @@ export function CombatView({ tutorial = false, pvp = false }: {
     setPhase('connecting');
     setResult(null);
     setState(null);
+    setOpponent(null);
     fxRef.current?.clear();
     fightRef.current?.reset();
     cancelResult();
@@ -440,6 +526,7 @@ export function CombatView({ tutorial = false, pvp = false }: {
       ? { personality: 0, power: 72, bot_personality: 0, difficulty: 40, tutorial: 1 }
       : { personality: 0, power: 72, bot_personality: botPersonality, difficulty };
     if (!tutorial) {
+      params.fighter = fighter;
       if (address) params.wallet = address;         // earn points every fight
       if (agentId !== null) params.agent_id = agentId; // wins/XP hit this agent
     }
@@ -464,24 +551,8 @@ export function CombatView({ tutorial = false, pvp = false }: {
       }
       else if (msg.kind === 'error') { toast.error(msg.message); setPhase('setup'); }
       else if (msg.kind === 'result') finish(msg);
-      // ---- live PvP handshake ----
-      else if (msg.kind === 'queued') {
-        setPhase('queue');
-        setQueueInfo({ waiting: msg.waiting, code: msg.code });
-      }
-      else if (msg.kind === 'matched') {
-        setOpponent(msg.opponent);
-        setOppLeft(false);
-        toast.success(`Matched against ${msg.opponent.name}`);
-      }
-      else if (msg.kind === 'no_match') {
-        toast.message('No opponent found', { description: msg.message });
-        setPhase('setup');
-      }
-      else if (msg.kind === 'opponent_left') {
-        setOppLeft(true);
-        toast.warning(msg.message);
-      }
+      // who the house is sending out
+      else if (msg.kind === 'matched') setOpponent(msg.opponent);
       else if ((msg as any).kind === 'coach') {
         const c = msg as any;
         setTut({ index: c.index, total: c.total, done: c.done, id: c.id,
@@ -490,8 +561,10 @@ export function CombatView({ tutorial = false, pvp = false }: {
     };
     ws.onerror = () => setPhase('setup');
     ws.onclose = () => { if (!resultTimer.current) setPhase((p) => (p === 'result' ? p : p === 'fight' || p === 'countdown' || p === 'connecting' ? 'setup' : p)); };
-  }, [botPersonality, difficulty, vol, handleEvents, activate, address, agentId, burstAt, tutorial, finish, cancelResult]);
+  }, [botPersonality, difficulty, vol, handleEvents, activate, address, agentId, fighter, burstAt, tutorial, finish, cancelResult]);
 
+  useEffect(() => { if (phase !== 'fight') setCine(null); }, [phase]);
+  useEffect(() => () => { if (cineTimer.current) clearTimeout(cineTimer.current); }, []);
   useEffect(() => () => { cancelResult(); wsRef.current?.close(); }, [cancelResult]);
 
   useEffect(() => {
@@ -542,8 +615,8 @@ export function CombatView({ tutorial = false, pvp = false }: {
     } finally { setStaking(false); }
   }, [address, agentId, stake, escrowBotId, connect, symbol]);
 
+  const wantsStake = stake.trim() !== '' && Number(stake) > 0;
   const startFight = () => {
-    const wantsStake = stake.trim() !== '' && Number(stake) > 0;
     if (wantsStake && payout && !payout.ok) {
       return toast.error(
         payout.problems[0] ?? 'Staking is offline right now — you can still play for free',
@@ -578,6 +651,7 @@ export function CombatView({ tutorial = false, pvp = false }: {
   const defend = () => { send({ type: 'defend' }); buzz(10); };
   // server re-checks the meter; this is just the request
   const unleashSuper = () => { send({ type: 'super' }); buzz([15, 25, 40]); };
+  const skill = () => { send({ type: 'skill' }); buzz([10, 15, 20]); };
   const jump = () => { send({ type: 'jump' }); buzz(8); };
 
   // Directions currently held; the most recent one wins, so rolling a
@@ -599,6 +673,7 @@ export function CombatView({ tutorial = false, pvp = false }: {
     KeyK: () => { send({ type: 'attack', heavy: true }); },
     KeyL: defend, KeyS: defend, ArrowDown: defend,
     KeyI: unleashSuper,
+    KeyU: skill,
   };
   useEffect(() => {
     if (phase !== 'fight') return;
@@ -723,6 +798,14 @@ export function CombatView({ tutorial = false, pvp = false }: {
                     style={{ width: `${f.super_meter}%` }}
                   />
                 </div>
+                <div className={cn('flex h-4 gap-1', right && 'flex-row-reverse')}>
+                  {(Object.keys(f.fx) as Effect[]).map((k) => EFFECTS[k] && (
+                    <span key={k} className="bg-black/70 px-1 font-pixel text-[7px] leading-4"
+                      style={{ color: EFFECTS[k][1] }}>
+                      {EFFECTS[k][0]}
+                    </span>
+                  ))}
+                </div>
               </div>
             );
           })}
@@ -751,7 +834,8 @@ export function CombatView({ tutorial = false, pvp = false }: {
           // telegraph lies: a super winds up for 900ms, so measuring it
           // against 500 leaves the bar empty for the first 400ms —
           // exactly the window the defender needs to see it coming.
-          const windMs = f.attack_kind === 'super' ? SUPER_WINDUP_MS : 500;
+          const windMs = f.attack_kind === 'super' ? SUPER_WINDUP_MS
+            : f.attack_kind === 'skill' ? 420 : 500;
           const windPct = winding ? Math.min(1, Math.max(0, 1 - (f.phase_ends_at - now) / windMs)) : 0;
           const top = -stageBox.h * 0.17;   // from the chest to just over the head
           return (
@@ -775,7 +859,8 @@ export function CombatView({ tutorial = false, pvp = false }: {
                     <div
                       className={cn('pixel-bar-fill h-full',
                         f.attack_kind === 'super' ? 'animate-px-blink bg-warning'
-                          : f.attack_kind === 'heavy' ? 'bg-warning' : 'bg-foreground/80')}
+                          : f.attack_kind === 'heavy' ? 'bg-warning'
+                            : f.attack_kind === 'skill' ? 'bg-accent' : 'bg-foreground/80')}
                       style={{ width: `${windPct * 100}%` }}
                     />
                   </div>
@@ -790,6 +875,40 @@ export function CombatView({ tutorial = false, pvp = false }: {
           );
         })}
       </div>
+
+      {/* a super's name card: slides in on its owner's side */}
+      {cine && !cine.finish && (() => {
+        const def = AVATARS[cine.fighter], right = cine.slot === 1;
+        return (
+          <div key={cine.id} className={cn(
+            'pointer-events-none absolute top-[23%] z-20 flex h-16 w-[44%] items-center gap-3 overflow-hidden bg-black/80 sm:h-20',
+            right ? 'right-0 flex-row-reverse animate-slide-in-r text-right' : 'left-0 animate-slide-in-l')}
+            style={{ borderTop: `3px solid ${def.color}`, borderBottom: `3px solid ${def.color}` }}>
+            <span className="h-full w-16 shrink-0 sm:w-20"><FighterCard skin={cine.fighter} flip={right} /></span>
+            <span className="min-w-0">
+              <span className="block font-display text-[10px] tracking-widest text-muted-foreground">
+                {def.name.toUpperCase()}
+              </span>
+              <span className="block font-pixel pixel-text text-xs leading-relaxed sm:text-base" style={{ color: def.color }}>
+                {def.super.name.toUpperCase()}
+              </span>
+            </span>
+          </div>
+        );
+      })()}
+      {cine?.finish && (() => {
+        const def = AVATARS[cine.fighter];
+        return (
+          <div key={cine.id} className="pointer-events-none absolute inset-x-0 top-[16%] z-20 flex flex-col items-center gap-3 text-center">
+            <span className="animate-px-slam font-pixel pixel-text text-2xl sm:text-5xl" style={{ color: def.color }}>
+              {def.super.name.toUpperCase()}
+            </span>
+            <span className="font-pixel pixel-text text-xs tracking-widest text-foreground sm:text-lg">
+              {def.name.toUpperCase()} FINISHES IT
+            </span>
+          </div>
+        );
+      })()}
 
       {/* countdown: split VS screen */}
       {phase === 'countdown' && (
@@ -859,8 +978,8 @@ export function CombatView({ tutorial = false, pvp = false }: {
                   <p className={cn('mx-auto mt-3 max-w-lg text-muted-foreground',
                     shortStage ? 'text-xs' : 'text-sm')}>
                     Real-time against another player — same engine, same controls, no AI.
-                    Your agent&apos;s stats and equipped avatar apply, and the winner takes
-                    points and XP.
+                    You bring a fighter you own, they bring one of theirs. The winner takes
+                    more points and XP.
                   </p>
 
                   {connected && myAgents.length > 0 && (
@@ -883,6 +1002,30 @@ export function CombatView({ tutorial = false, pvp = false }: {
                       </div>
                     </div>
                   )}
+                  {connected && (
+                    <div className="mx-auto mt-4 max-w-md text-left">
+                      {owned && owned.length > 0 ? (
+                        <FighterPicker ids={owned} value={fighter} onChange={setPicked} />
+                      ) : ownedFailed ? (
+                        <p className="text-xs text-warning">
+                          Couldn&apos;t load your fighters.{' '}
+                          <button onClick={loadOwned} className="underline">Try again</button>
+                        </p>
+                      ) : owned ? (
+                        <p className="rounded-lg border border-warning/50 bg-warning/10 p-3 text-xs">
+                          You don&apos;t own a fighter yet, and multiplayer only allows ones
+                          you&apos;ve bought.{' '}
+                          <Link href="/market" className="text-primary underline">Open the shop</Link>
+                          {' '}or{' '}
+                          <Link href="/combat" className="text-primary underline">
+                            try any fighter in solo
+                          </Link>.
+                        </p>
+                      ) : (
+                        <p className="text-xs text-muted-foreground">Loading your fighters…</p>
+                      )}
+                    </div>
+                  )}
                   {!connected && (
                     <p className="mt-3 text-xs text-warning">
                       Connect your wallet to play against other people.
@@ -890,7 +1033,7 @@ export function CombatView({ tutorial = false, pvp = false }: {
                   )}
 
                   <div className="mx-auto mt-5 flex max-w-md flex-col gap-3">
-                    <Button size={shortStage ? 'default' : 'lg'} disabled={!connected}
+                    <Button size={shortStage ? 'default' : 'lg'} disabled={!connected || !fighter}
                       onClick={() => connectPvp()}
                       className="animate-pulse-glow font-display tracking-widest">
                       <Swords className="mr-2 h-5 w-5" /> FIND OPPONENT
@@ -904,7 +1047,7 @@ export function CombatView({ tutorial = false, pvp = false }: {
                         maxLength={24}
                         className="min-w-0 flex-1 rounded-lg border border-border bg-input px-2.5 py-2 text-sm outline-none focus:border-primary"
                       />
-                      <Button variant="outline" disabled={!connected || !roomCode.trim()}
+                      <Button variant="outline" disabled={!connected || !fighter || !roomCode.trim()}
                         onClick={() => connectPvp(roomCode.trim().toLowerCase())}
                         className="shrink-0 font-display">
                         PLAY A FRIEND
@@ -967,8 +1110,8 @@ export function CombatView({ tutorial = false, pvp = false }: {
                   </p>
                   {!shortStage && (
                     <p className="mx-auto mt-2 max-w-md text-xs text-muted-foreground">
-                      Your equipped avatar changes hit power, defence, attack speed and how
-                      fast the super meter charges.
+                      Solo is open to every fighter, bought or not. The house sends out a
+                      different one each time.
                     </p>
                   )}
                   <Link href="/training"
@@ -982,6 +1125,7 @@ export function CombatView({ tutorial = false, pvp = false }: {
 
                     {/* ---- column A: who you are ---- */}
                     <div className="space-y-3">
+                      <FighterPicker ids={roster} value={fighter} onChange={setPicked} />
                       {connected && myAgents.length > 0 && (
                         <div>
                           <div className="mb-1.5 font-display text-[10px] tracking-widest text-muted-foreground">
@@ -1026,9 +1170,17 @@ export function CombatView({ tutorial = false, pvp = false }: {
 
                     {/* ---- column B: the matchup + wager ---- */}
                     <div className="space-y-3">
+                      {wantsStake ? (
+                        <p className="rounded-lg border border-warning/50 bg-warning/10 p-2.5 text-xs">
+                          <b className="text-warning">Even match.</b> With a stake on the fight, the
+                          house copies your agent&apos;s level and stats and picks its own style.
+                          Difficulty only applies to free fights.
+                        </p>
+                      ) : (
+                        <>
                       <div>
                         <div className="mb-1.5 font-display text-[10px] tracking-widest text-muted-foreground">
-                          OPPONENT
+                          OPPONENT STYLE
                         </div>
                         <div className="flex flex-wrap gap-1.5">
                           {[0, 1, 2].map((p) => (
@@ -1047,6 +1199,8 @@ export function CombatView({ tutorial = false, pvp = false }: {
                           onValueChange={([v]) => setDifficulty(v)} className="min-w-0 flex-1" />
                         <span className="w-6 shrink-0 tabular-nums">{difficulty}</span>
                       </div>
+                        </>
+                      )}
 
                       {connected && agentId !== null && (
                         <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -1087,7 +1241,7 @@ export function CombatView({ tutorial = false, pvp = false }: {
                       className="animate-pulse-glow font-display tracking-widest">
                       {staking
                         ? <><Loader2 className="mr-2 h-5 w-5 animate-spin" /> STAKING…</>
-                        : <><Swords className="mr-2 h-5 w-5" /> {stake.trim() !== '' && Number(stake) > 0 ? `FIGHT · ${stake} ${symbol}` : 'FIGHT'}</>}
+                        : <><Swords className="mr-2 h-5 w-5" /> {wantsStake ? `FIGHT · ${stake} ${symbol}` : 'FIGHT'}</>}
                     </Button>
                     <Button variant="outline" size={shortStage ? 'default' : 'lg'}
                       onClick={() => setShowSettings(true)} className="font-display">
@@ -1263,11 +1417,17 @@ export function CombatView({ tutorial = false, pvp = false }: {
             { label: 'JUMP', key: 'W', icon: ChevronsUp, group: 'move', at: 0.5, up: true, scale: 0.72, lit: highlight === 'jump',
               onDown: jump },
             { label: 'DEF', key: 'L', icon: Shield, group: 'fight', at: 1, scale: 0.86, lit: highlight === 'def', onDown: defend },
+            ...(me && me.skill_ready_at !== null ? [{
+              label: 'SKILL', key: 'U', icon: Sparkles, group: 'fight', at: 0, up: true, scale: 0.72,
+              lit: highlight === 'skill', onDown: skill,
+              wait: Math.max(0, me.skill_ready_at - now), waitMax: Math.max(me.skill_cd, 3000),
+            }] : []),
             { label: 'ATK', key: 'J K', icon: Swords, group: 'fight', at: 0, scale: 1, lit: highlight === 'atk' || highlight === 'atk-hold',
               onDown: attackDown, onUp: attackUp },
           ] as {
             label: string; key: string; icon: typeof Shield; group: 'move' | 'fight'; at: number;
             up?: boolean; scale: number; lit: boolean; onDown: () => void; onUp?: () => void;
+            wait?: number; waitMax?: number;
           }[]).map((b) => {
             const fight = b.group === 'fight';
             const side = fight !== settings.swapButtons ? 'right' : 'left';
@@ -1276,7 +1436,7 @@ export function CombatView({ tutorial = false, pvp = false }: {
             // arrows must keep pointing the right way on either side
             const slot = !fight && side === 'right' ? 1 - b.at : b.at;
             const offset = fight ? slot * (settings.buttonSize + 12) : slot * pad;
-            const lift = b.up ? pad : 0;
+            const lift = !b.up ? 0 : fight ? settings.buttonSize + 12 : pad;
             const colour = fight && b.label === 'ATK' ? 'accent' : 'primary';
             const release = (e: React.PointerEvent) => { e.preventDefault(); b.onUp?.(); };
             return (
@@ -1306,8 +1466,17 @@ export function CombatView({ tutorial = false, pvp = false }: {
                   ['--px-edge' as any]: `hsl(var(--${colour}))`,
                 } as any}
               >
-                <b.icon className="h-6 w-6" />
-                <span className="font-pixel pixel-text text-[8px]">{b.label}</span>
+                {b.wait ? (
+                  <>
+                    {/* recharging: the shade drains as it comes back */}
+                    <span className="pointer-events-none absolute inset-x-0 top-0 bg-black/70"
+                      style={{ height: `${Math.min(1, b.wait / b.waitMax!) * 100}%` }} />
+                    <span className="relative font-pixel pixel-text text-sm tabular-nums">
+                      {Math.ceil(b.wait / 1000)}
+                    </span>
+                  </>
+                ) : <b.icon className="h-6 w-6" />}
+                <span className="relative font-pixel pixel-text text-[8px]">{b.label}</span>
                 {/* only where there's a keyboard to press */}
                 <span className="hidden text-[9px] text-muted-foreground [@media(hover:hover)_and_(pointer:fine)]:block">{b.key}</span>
                 {b.lit && highlight === 'atk-hold' && b.label === 'ATK' && (

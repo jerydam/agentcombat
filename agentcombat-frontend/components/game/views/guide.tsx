@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useNetwork } from '@/lib/network';
+import { AVATARS } from '@/lib/avatars';
 import { cn } from '@/lib/utils';
 import {
   Award, Coins, Dumbbell, Flame, Gauge, Medal, Plus, Shield, ShoppingBag,
@@ -205,7 +206,7 @@ export function GuideView() {
             <Card title="Moving">
               <div><b className="text-foreground">Hold ◀ ▶</b> — walk. Strikes miss if you are too far apart; every strike also steps you in.</div>
               <div><b className="text-foreground">JUMP</b> — a light punch passes under you. Kicks and supers still catch you, and you can&apos;t attack or block in the air. Costs 10 stamina.</div>
-              <div><b className="text-foreground">Keyboard</b> — A / D walk, W jump, J punch, K kick, L defend, I super.</div>
+              <div><b className="text-foreground">Keyboard</b> — A / D walk, W jump, J punch, K kick, L defend, U skill, I super.</div>
             </Card>
 
             <div className="grid gap-4 sm:grid-cols-2">
@@ -272,7 +273,7 @@ export function GuideView() {
                 <Row k="Charge per damage dealt" v="+1.25" />
                 <Row k="Charge per damage taken" v="+0.55" />
                 <Row k="Charge on a parry / block" v="+12 / +3" />
-                <Row k="Super base damage" v="46 (vs 22 heavy)" />
+                <Row k="Super base damage" v="36–52 by fighter (vs 22 heavy)" />
                 <Row k="Wind-up" v="900ms — clearly telegraphed" />
                 <Row k="Stamina cost" v="15" />
               </div>
@@ -299,6 +300,7 @@ export function GuideView() {
                 SoloArena contract before the fight starts.
               </p>
               <div className="pt-2">
+                <Row k="Opponent" v="matches your agent's level and stats" />
                 <Row k="Win" v="1.8× your stake, paid automatically" />
                 <Row k="Lose" v="stake goes to the house" />
                 <Row k="Max stake" v="limited by the prize pool" />
@@ -324,7 +326,7 @@ export function GuideView() {
 
             <div className="grid gap-4 sm:grid-cols-3">
               <Card title="Avatars (skins)">
-                Not cosmetic. Each one changes hit power, defence, attack speed, crit,
+                Not cosmetic. Each one has its own skill and super, and changes hit power, defence, attack speed, crit,
                 parry window, stamina regen, max HP and super charge rate — scaled to
                 what it costs.
               </Card>
@@ -338,21 +340,32 @@ export function GuideView() {
               </Card>
             </div>
 
-            <Card title="Avatar tiers — what the money buys">
+            <Card title="Every fighter has their own skill and super">
               <p className="pb-2">
-                Measured over 3,200 simulated fights per avatar against an opponent with no
-                avatar equipped:
+                Tap SKILL (U on a keyboard); it recharges after each use. SUPER (I) needs a full
+                meter. Every skill strike and every super can be blocked or parried.
               </p>
-              <Row k="Common (600–800 pts)" v="+1 to +3% win rate" />
-              <Row k="Uncommon (1,000–1,200)" v="+1 to +2%" />
-              <Row k="Rare (1,500–2,000)" v="+2 to +5%" />
-              <Row k="Epic (2,500–3,500)" v="+3 to +7%" />
-              <Row k="Legendary (4,000)" v="+13%" />
-              <p className="pt-2">
-                Each avatar has a personality, not just bigger numbers — Rageon hits
-                hard but takes more damage; Vixen charges the super fastest. The best
-                avatar turns a coin flip into roughly 2:1, so it&apos;s worth paying for, but a
-                better player on a cheap avatar still beats a worse one on an expensive one.
+              {Object.values(AVATARS).map((a) => (
+                <div key={a.name} className="border-t border-border/50 py-2 text-xs">
+                  <b className="font-display" style={{ color: a.color }}>{a.name}</b>
+                  <p><b className="text-foreground">{a.ability.name}</b> · {a.ability.desc}</p>
+                  <p><b className="text-warning">{a.super.name}</b> · {a.super.desc}</p>
+                </div>
+              ))}
+            </Card>
+
+            <Card tone="good" title="Who you can fight as">
+              Against the AI you can play as <b>any fighter</b>, bought or not. Against other
+              people you can only bring <b>fighters you own</b>, and you face the one your
+              opponent brought.
+            </Card>
+
+            <Card title="What a pricier fighter buys">
+              <p>
+                In simulated fights against an opponent with no fighter at all, the 12 win
+                between about 49% and 65% of the time, with the most expensive ones at the top.
+                That edge is real but small: a better player on a cheap fighter still beats a
+                worse one on an expensive fighter.
               </p>
             </Card>
 
@@ -375,7 +388,7 @@ export function GuideView() {
               <p>
                 You and another human in the same 90-second fight, on the same authoritative
                 server, both tapping your own attacks, blocks, parries and supers. Your
-                agent&apos;s stats and equipped avatar apply exactly as they do against the AI.
+                agent&apos;s stats apply, and you pick which of the fighters you own to bring.
               </p>
               <div className="pt-2">
                 <Row k="Find opponent" v="open queue, first match wins" />

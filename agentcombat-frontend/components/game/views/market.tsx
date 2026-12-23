@@ -371,6 +371,18 @@ export function MarketView() {
                 </div>
               </div>
 
+              {item.kind === 'skin' && AVATARS[item.id] && (
+                <p className="mt-3 text-xs text-muted-foreground">
+                  <b className="font-display" style={{ color: AVATARS[item.id].color }}>
+                    {AVATARS[item.id].ability.name}
+                  </b>{' '}
+                  · {AVATARS[item.id].ability.desc}
+                  <br />
+                  <b className="font-display text-warning">SUPER: {AVATARS[item.id].super.name}</b>{' '}
+                  · {AVATARS[item.id].super.desc}
+                </p>
+              )}
+
               {/* What the money actually buys in the ring. */}
               {item.kind === 'skin' && item.combat && Object.keys(item.combat).length > 0 && (
                 <div className="mt-3 rounded-lg border border-border/60 bg-background/40 p-2.5">

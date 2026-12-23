@@ -152,10 +152,10 @@ async def inventory(wallet: str, db: AsyncSession = Depends(get_db)):
             select(InventoryItem).where(InventoryItem.wallet == wallet.lower())
         )).scalars().all()
     )
-    p = await _progress(db, wallet)
-    await db.commit()
+    # Read only: creating the row here made two first requests at once collide.
+    p = await db.get(PlayerProgress, wallet.lower())
     return {
-        "points": p.points,
+        "points": p.points if p else 0,
         "items": [
             {"id": r.id, "item_id": r.item_id, "source": r.source,
              "consumed": r.consumed}

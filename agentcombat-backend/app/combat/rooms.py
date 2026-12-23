@@ -163,6 +163,8 @@ class RoomManager:
                 room.match.input_move(slot, d if slot == 0 else -d)
         elif kind == "jump":
             room.match.input_jump(slot)
+        elif kind == "skill":
+            room.match.input_skill(slot)
         elif kind == "super":
             # engine checks the meter is actually full — a hacked client
             # asking for a free super just gets ignored

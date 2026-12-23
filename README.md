@@ -26,6 +26,9 @@ moves, the other fights:
 
 - **◀ ▶** — walk. Strikes miss when you are too far apart, and hits knock
   fighters back.
+- **SKILL / SUPER** — unique to each fighter; both rule tables are in
+  `agentcombat-backend/app/combat/abilities.py`. Solo is open to every fighter;
+  multiplayer only to ones the wallet has bought.
 - **JUMP** — a light punch passes under you; kicks and supers don't. You
   can't attack or block in the air.
 - **ATTACK** — tap for a *light* stretching punch, hold ≥350ms for a
@@ -35,7 +38,7 @@ moves, the other fights:
   **PERFECT PARRY** — zero damage, the attacker staggers for half a
   second, and (with the right evolution) you counter automatically.
 
-On a keyboard: A/D walk, W jump, J punch, K kick, L defend, I super.
+On a keyboard: A/D walk, W jump, J punch, K kick, L defend, U skill, I super.
 
 Positions, reach and hits are all decided by the server; the client only
 draws them.

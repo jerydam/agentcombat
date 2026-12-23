@@ -4,13 +4,16 @@ import { apiUrl } from './api';
 
 // ---------------------------------------------------------------- types
 
+export type Effect = 'armor' | 'riposte' | 'poison' | 'rage' | 'shadow'
+  | 'ambush' | 'slow' | 'hex' | 'heal';
+
 export interface FighterSnap {
   hp: number;
   max_hp: number;
   stamina: number;
   phase: 'idle' | 'windup' | 'cooldown';
   phase_ends_at: number;
-  attack_kind: 'light' | 'heavy' | 'super';
+  attack_kind: 'light' | 'heavy' | 'super' | 'skill';
   blocking: boolean;
   exhausted_until: number;
   staggered_until: number;
@@ -22,6 +25,12 @@ export interface FighterSnap {
   move: -1 | 0 | 1;
   /** match time the current jump began, -1 on the ground */
   jump_started: number;
+  /** match time the signature move is ready again; null = this fighter has none */
+  skill_ready_at: number | null;
+  /** its full cooldown, ms */
+  skill_cd: number;
+  /** running effects -> match time they end */
+  fx: Partial<Record<Effect, number>>;
   score: {
     damage: number; hits: number; attacks: number;
     defends: number; parries: number; supers: number;
@@ -183,6 +192,7 @@ export const sfx = {
   parry: (v: number) => { tone(880, 130, 'sine', 0.3 * v, 1320); },
   whiff: (v: number) => { tone(420, 90, 'sine', 0.12 * v, 180); },
   jump: (v: number) => { tone(220, 130, 'triangle', 0.16 * v, 480); },
+  skill: (v: number) => { tone(260, 220, 'sawtooth', 0.2 * v, 1040); tone(780, 160, 'triangle', 0.14 * v, 390); },
   windup: (v: number) => { tone(70, 120, 'sine', 0.12 * v, 140); },
   exhausted: (v: number) => { tone(200, 350, 'sawtooth', 0.18 * v, 60); },
   ko: (v: number) => { tone(400, 700, 'sawtooth', 0.35 * v, 40); },

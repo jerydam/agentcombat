@@ -102,6 +102,12 @@ class BotController:
                 m.input_jump(self.who)
                 self.react_at = None
                 return
+            # A defensive skill is an answer too, if there's one ready.
+            if (me.ability and me.ability.effect in ("armor", "riposte", "shadow")
+                    and time_to_impact <= 320 and self.rng.random() < 0.6
+                    and m.input_skill(self.who)):
+                self.react_at = None
+                return
             if trigger and self.rng.random() < defend_chance:
                 m.input_defend(self.who)
                 self.react_at = None
@@ -127,8 +133,20 @@ class BotController:
             m.input_move(self.who, -forward)
         elif m.gap <= close_enough:
             m.input_move(self.who, 0)
-        if not m.in_reach(self.who, "light", lunge=True) and not me.super_ready:
+        if (not m.in_reach(self.who, "light", lunge=True) and not me.super_ready
+                and not (me.ability and now >= me.skill_ready_at)):
             return
+
+        # ---- signature skill
+        a = me.ability
+        if a and now >= me.skill_ready_at and stam > a.cost + 15:
+            use = {
+                "strike": m.in_reach(self.who, "skill") and self.rng.random() < 0.35,
+                "self": (a.effect == "rage" and m.gap < 420)
+                        or (a.effect == "heal" and me.hp < me.max_hp * 0.8),
+            }[a.kind]
+            if use and m.input_skill(self.who):
+                return
 
         # ---- super: fire it when the meter is full and the moment is
         # right. Personality decides how patient the bot is: the
@@ -147,6 +165,9 @@ class BotController:
             }[p]
             if fire and m.input_super(self.who):
                 return
+
+        if not m.in_reach(self.who, "light", lunge=True):
+            return
 
         if p == 0:  # aggressive: pressure, punish stagger, heavy often
             if now < opp.staggered_until or opp.is_exhausted(now):

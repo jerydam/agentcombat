@@ -33,7 +33,7 @@ class Step:
     id: str
     title: str
     text: str
-    highlight: str | None          # move | jump | atk | atk-hold | def | super
+    highlight: str | None          # move | jump | atk | atk-hold | skill | def | super
     #: freeze this many ms before the opponent's blow lands (None = no freeze)
     freeze_before_impact_ms: float | None = None
     #: freeze as soon as the player's super meter is full
@@ -73,6 +73,13 @@ STEPS: list[Step] = [
         text="Now HOLD ATK for about half a second and let go. Twice the damage, "
              "but a long wind-up your opponent can see coming.",
         highlight="atk-hold",
+    ),
+    Step(
+        id="skill",
+        title="Skill",
+        text="Every fighter has one move nobody else has. Tap SKILL (U on a "
+             "keyboard) for Voltex's Blitz: a dash straight into a punch.",
+        highlight="skill",
     ),
     Step(
         id="block",
@@ -219,6 +226,7 @@ class Coach:
                 or (step.id == "jump" and kind == "jump")
                 or (step.id == "light" and kind == "windup" and e.get("attack") == "light")
                 or (step.id == "heavy" and kind == "windup" and e.get("attack") == "heavy")
+                or (step.id == "skill" and kind == "skill")
                 or (step.id == "block" and kind == "blocked")
                 or (step.id == "parry" and kind == "parry")
                 or (step.id == "super" and kind == "super_start")

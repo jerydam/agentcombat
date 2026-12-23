@@ -3,7 +3,7 @@
 import { useNetwork } from '@/lib/network';
 import { cn } from '@/lib/utils';
 import type { FighterSnap } from '@/lib/combat-client';
-import { Check, ChevronRight, Shield, Swords, Flame, Gauge, ChevronsUp, MoveHorizontal } from 'lucide-react';
+import { Check, ChevronRight, Shield, Swords, Flame, Gauge, ChevronsUp, MoveHorizontal, Sparkles } from 'lucide-react';
 
 /**
  * The training curriculum.
@@ -16,7 +16,7 @@ import { Check, ChevronRight, Shield, Swords, Flame, Gauge, ChevronsUp, MoveHori
  * window.
  */
 
-export type Highlight = 'move' | 'jump' | 'atk' | 'atk-hold' | 'def' | 'super' | null;
+export type Highlight = 'move' | 'jump' | 'atk' | 'atk-hold' | 'def' | 'super' | 'skill' | null;
 
 export interface Lesson {
   id: string;
@@ -86,6 +86,16 @@ export const LESSONS: Lesson[] = [
     icon: Swords,
     need: 1,
     match: (e) => mine(e) && e.kind === 'windup' && e.attack === 'heavy',
+  },
+  {
+    id: 'skill',
+    title: 'Skill',
+    instruction: 'TAP the SKILL button.',
+    detail: 'Every fighter has one move nobody else has. It recharges after each use.',
+    highlight: 'skill',
+    icon: Sparkles,
+    need: 1,
+    match: (e) => mine(e) && e.kind === 'skill',
   },
   {
     id: 'block',
