@@ -6,7 +6,7 @@ and fight a bot immediately. Add &wallet=0x..(&agent_id=..) and the match
 IS recorded: the wallet earns achievement points every fight, and a real
 agent's wins/losses/XP move.
 
-Staked play: call SoloArena.play(agentId, botId) with BOT attached, then
+Staked play: call SoloArena.play(agentId, botId) with a stake attached, then
 connect with &game_id=<gameId>&wallet=&agent_id=. The result of THIS live
 fight is what the server submits on-chain (submitResult) — win and the
 contract pays 1.8x. Abandoned staked games are swept by the listener so
@@ -16,6 +16,7 @@ opponent you actually fight is the tap AI at your chosen difficulty.
 Rewards (wallet connected):
   win:  50 pts + score/10   loss: score/20   (see _award)
 Messages client -> server: {"type":"attack","heavy":bool} | {"type":"defend"}
+  | {"type":"super"} | {"type":"move","dir":-1|0|1} | {"type":"jump"}
 Messages server -> client: countdown / fight / state / result
 The result message carries win_reason (ko|score|hp|tiebreak) and, when a
 wallet was attached, a `reward` object.
@@ -23,11 +24,13 @@ wallet was attached, a `reward` object.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from ..config import get_settings
 from ..database import SessionLocal
 from ..engine.agent_engine import FighterState as ChainStats, Personality
 from ..market.catalog import ITEM_BY_ID, avatar_mods, merge_mods
@@ -78,6 +81,27 @@ async def _from_cache(agent_id: int) -> ChainStats | None:
         )
 
 
+async def _submit_solo(game_id: int, won: bool, m_hash: bytes) -> str:
+    """Send the result to this network's SoloArena. Both paths wait for the
+    receipt and raise on revert, so returning means the payout happened."""
+    if get_settings().is_starknet:
+        from ..chain.starknet_game import submit_solo
+
+        return await submit_solo(game_id, won, m_hash)
+
+    def _send() -> str:
+        from ..chain.client import get_contracts, get_w3
+        from ..chain.listener import _send_tx
+
+        w3 = get_w3()
+        solo = get_contracts(w3)[4]
+        if solo is None:
+            raise RuntimeError("SOLO_ARENA_ADDRESS not configured")
+        return _send_tx(w3, solo.functions.submitResult(game_id, won, m_hash))
+
+    return await asyncio.to_thread(_send)
+
+
 async def _settle_stake(room: Room) -> dict:
     """Submit this live fight's outcome for the staked SoloArena game.
 
@@ -89,8 +113,6 @@ async def _settle_stake(room: Room) -> dict:
     failure path, which is how a real win turns into "wait an hour and
     reclaim your own stake".
     """
-    import asyncio
-
     m = room.match
     won = m.winner == 0
     async with SessionLocal() as db:
@@ -113,22 +135,8 @@ async def _settle_stake(room: Room) -> dict:
         g.moves_hash = "0x" + m_hash.hex().removeprefix("0x")
         await db.commit()
 
-    def _submit() -> str:
-        from ..chain.client import get_contracts, get_w3
-        from ..chain.listener import _send_tx
-
-        w3 = get_w3()
-        solo = get_contracts(w3)[4]
-        if solo is None:
-            raise RuntimeError("SOLO_ARENA_ADDRESS not configured")
-        # _send_tx waits for the receipt and raises unless status == 1,
-        # so reaching the next line means the payout really happened.
-        return _send_tx(
-            w3, solo.functions.submitResult(room.solo_game_id, won, m_hash)
-        )
-
     try:
-        tx_hash = await asyncio.get_event_loop().run_in_executor(None, _submit)
+        tx_hash = await _submit_solo(room.solo_game_id, won, m_hash)
     except Exception as e:
         log.exception(
             "STAKE SETTLEMENT FAILED for solo game %s (won=%s, stake=%s). "

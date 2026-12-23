@@ -18,6 +18,7 @@ from .engine import TUNING, CombatMatch
 # reaction delay ms by personality (before INT reduction)
 BASE_REACTION = {0: 300, 1: 220, 2: 250}  # aggressive / defensive / tactical
 DECISION_CADENCE_MS = 120  # how often the bot thinks
+PASSIVE_AFTER_MS = 2200  # opponent hasn't swung for this long: go to them
 
 
 class BotController:
@@ -89,9 +90,18 @@ class BotController:
             if opp.attack_kind == "super":
                 defend_chance = min(0.85, defend_chance + 0.22)
             # tactical waits to block close to impact for the parry
-            trigger = (
-                time_to_impact <= TUNING["parry_window_ms"] * (1.4 if p == 2 else 2.2)
-            )
+            patience = 1.4 if p == 2 else 2.2
+            if me.has_predictive:
+                # Seeing it sooner must mean better timing, not guarding so
+                # early that the parry window has gone by impact.
+                patience = {1: 1.3, 2: 1.25}.get(p, 1.7)
+            trigger = time_to_impact <= TUNING["parry_window_ms"] * patience
+            # Now and then hop over a punch instead of blocking it.
+            if (opp.attack_kind == "light" and 150 <= time_to_impact <= 260
+                    and self.rng.random() < 0.12):
+                m.input_jump(self.who)
+                self.react_at = None
+                return
             if trigger and self.rng.random() < defend_chance:
                 m.input_defend(self.who)
                 self.react_at = None
@@ -106,6 +116,19 @@ class BotController:
 
         p = me.stats.personality.value
         stam = me.stamina
+
+        # ---- footwork: close in until a strike would land, back off to
+        # breathe when low on stamina, otherwise hold ground.
+        forward = 1 if self.who == 0 else -1
+        close_enough = {0: 295, 1: 330, 2: 315}[p]
+        if m.gap > close_enough + 60:
+            m.input_move(self.who, forward)
+        elif stam < 28 and m.gap < 410 and p != 0:
+            m.input_move(self.who, -forward)
+        elif m.gap <= close_enough:
+            m.input_move(self.who, 0)
+        if not m.in_reach(self.who, "light", lunge=True) and not me.super_ready:
+            return
 
         # ---- super: fire it when the meter is full and the moment is
         # right. Personality decides how patient the bot is: the
@@ -129,6 +152,13 @@ class BotController:
             if now < opp.staggered_until or opp.is_exhausted(now):
                 m.input_attack(self.who, "heavy")
             elif stam > 28 and self.rng.random() < 0.55:
+                kind = "heavy" if self.rng.random() < 0.3 else "light"
+                m.input_attack(self.who, kind)
+
+        elif p != 0 and now - (self.last_opp_attack or 0) > PASSIVE_AFTER_MS:
+            # Counter-punchers need something to counter. Without this, a
+            # player who did nothing got a 0-0 draw and won the tiebreak.
+            if stam > 45 and self.rng.random() < 0.35:
                 kind = "heavy" if self.rng.random() < 0.3 else "light"
                 m.input_attack(self.who, kind)
 

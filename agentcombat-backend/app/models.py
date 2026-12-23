@@ -11,7 +11,7 @@ class User(Base):
     __tablename__ = "arena_players"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    wallet: Mapped[str] = mapped_column(String(42), unique=True, index=True)
+    wallet: Mapped[str] = mapped_column(String(66), unique=True, index=True)
     username: Mapped[str] = mapped_column(String(32), default="")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
@@ -27,7 +27,7 @@ class AgentCache(Base):
     __tablename__ = "agents"
 
     token_id: Mapped[int] = mapped_column(primary_key=True)
-    owner: Mapped[str] = mapped_column(String(42), index=True)
+    owner: Mapped[str] = mapped_column(String(66), index=True)
     name: Mapped[str] = mapped_column(String(32), default="")
     personality: Mapped[int] = mapped_column(Integer, default=0)
     attack: Mapped[int] = mapped_column(Integer, default=0)
@@ -116,7 +116,7 @@ class SoloGame(Base):
     game_id: Mapped[int] = mapped_column(primary_key=True)  # on-chain
     agent_id: Mapped[int] = mapped_column(Integer, index=True)
     bot_id: Mapped[int] = mapped_column(Integer)
-    player: Mapped[str] = mapped_column(String(42), default="")
+    player: Mapped[str] = mapped_column(String(66), default="")
     stake_wei: Mapped[str] = mapped_column(String(40), default="0")
     status: Mapped[str] = mapped_column(String(16), default="pending")
     player_won: Mapped[bool] = mapped_column(default=False)
@@ -133,25 +133,33 @@ class PlayerProgress(Base):
 
     __tablename__ = "player_progress"
 
-    wallet: Mapped[str] = mapped_column(String(42), primary_key=True)
+    wallet: Mapped[str] = mapped_column(String(66), primary_key=True)
     points: Mapped[int] = mapped_column(Integer, default=0)
     claimed: Mapped[list] = mapped_column(JSON, default=list)  # achievement ids
 
 
 class InventoryItem(Base):
-    """Items a wallet owns (from redemption or BOT purchase)."""
+    """Items a wallet owns (from redemption or an on-chain purchase)."""
 
     __tablename__ = "inventory"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-    wallet: Mapped[str] = mapped_column(String(42), index=True)
+    wallet: Mapped[str] = mapped_column(String(66), index=True)
     item_id: Mapped[str] = mapped_column(String(32))
-    source: Mapped[str] = mapped_column(String(12), default="points")  # points|bot
+    source: Mapped[str] = mapped_column(String(12), default="points")  # points|token
     consumed: Mapped[bool] = mapped_column(default=False)  # boosts consume
     tx_hash: Mapped[str] = mapped_column(String(66), default="")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class ProcessedEvent(Base):
+    """On-chain purchases already credited, so a re-scan never grants twice."""
+
+    __tablename__ = "processed_events"
+
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)  # tx:index
 
 
 class AgentLoadout(Base):
@@ -198,7 +206,7 @@ class CombatMatchRecord(Base):
     __tablename__ = "combat_matches"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-    wallet: Mapped[str] = mapped_column(String(42), index=True, default="")
+    wallet: Mapped[str] = mapped_column(String(66), index=True, default="")
     agent_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     won: Mapped[bool] = mapped_column(default=False)
     win_reason: Mapped[str] = mapped_column(String(12), default="")

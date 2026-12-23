@@ -19,7 +19,12 @@ logging.basicConfig(level=logging.INFO)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
-    task = asyncio.create_task(run_listener())
+    if get_settings().is_starknet:
+        # imported lazily: a Base instance never needs the Starknet stack
+        from .chain.starknet_listener import run_starknet_listener as run
+    else:
+        run = run_listener
+    task = asyncio.create_task(run())
     yield
     task.cancel()
 
@@ -57,4 +62,4 @@ for r in (users, agents, battles, leaderboard, metadata,
 
 @app.get("/health")
 async def health():
-    return {"status": "ok"}
+    return {"status": "ok", "network": get_settings().network}

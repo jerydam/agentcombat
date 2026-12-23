@@ -79,6 +79,28 @@ TUNING = {
     "super_parry_stagger_ms": 1100,
     "super_parry_counter_mult": 0.45,
     "super_stamina_cost": 15.0,
+    # ---- MOVEMENT ------------------------------------------------------
+    # One axis, 0..arena_w. Slot 0 always stands left of slot 1. The
+    # opening gap is inside a light's reach + lunge, so a player who never
+    # touches the movement keys can still fight.
+    "arena_w": 1000.0,
+    "start_gap": 380.0,
+    "min_gap": 230.0,
+    "walk_speed": 260.0,        # units/s towards the opponent
+    "back_speed": 190.0,        # slower, so running away isn't a strategy
+    "reach_light": 320.0,
+    "reach_heavy": 350.0,
+    "lunge": 110.0,             # how far an attack carries you forward
+    "knockback_light": 34.0,
+    "knockback_heavy": 80.0,
+    "knockback_super": 170.0,
+    # Jumping clears a punch (light). A heavy is a kick that catches you
+    # in the air, and a super can't be jumped at all.
+    "jump_ms": 620.0,
+    "jump_clear_from": 90.0,
+    "jump_clear_to": 530.0,
+    "jump_cooldown_ms": 380.0,
+    "jump_cost": 10.0,
 }
 
 AttackKind = Literal["light", "heavy", "super"]
@@ -110,6 +132,14 @@ class Combatant:
     attacks_thrown: int = 0
     defends: int = 0
     parries: int = 0
+
+    # --- movement (world coordinates; see TUNING) ---
+    x: float = 0.0
+    move_dir: int = 0              # held direction: -1 left, 0, 1 right
+    logged_dir: int = 0
+    jump_started: float = -1.0     # -1 = on the ground
+    jump_dir: int = 0
+    jump_ready_at: float = 0.0
 
     # --- super meter ---
     super_meter: float = 0.0
@@ -197,6 +227,9 @@ class Combatant:
             "blocking": self.block_opened_at >= 0,
             "exhausted_until": round(self.exhausted_until),
             "staggered_until": round(self.staggered_until),
+            "x": round(self.x),
+            "move": self.move_dir,
+            "jump_started": round(self.jump_started),
             "super_meter": round(self.super_meter, 1),
             "super_ready": self.super_ready,
             "score": {
@@ -225,12 +258,14 @@ class CombatMatch:
             Combatant(a, mods_a or {}),
             Combatant(b, mods_b or {}),
         ]
+        mid, gap = TUNING["arena_w"] / 2, TUNING["start_gap"] / 2
+        self.f[0].x, self.f[1].x = mid - gap, mid + gap
         self.t: float = 0.0
         self.over: bool = False
         self.winner: int | None = None
         self.win_reason: str = ""  # ko | score | hp | tiebreak
         self.rng = random.Random(seed)
-        self.events: list[dict] = []  # this tick, for broadcasting
+        self.events: list[dict] = []  # not broadcast yet; the room clears it
         self.log: list[dict] = []  # full trace -> movesHash
         # Training only: when True the room loop stops advancing time, so
         # the coach can freeze a teachable moment. Inputs still register —
@@ -246,6 +281,8 @@ class CombatMatch:
             return
         f, now = self.f[who], self.t
         if f.phase != "idle" or now < f.staggered_until or f.is_exhausted(now):
+            return
+        if f.jump_started >= 0:
             return
         cost = TUNING["heavy_cost"] if kind == "heavy" else TUNING["light_cost"]
         if not self._spend(f, cost, now, who):
@@ -269,6 +306,8 @@ class CombatMatch:
             return False
         if f.phase != "idle" or now < f.staggered_until or f.is_exhausted(now):
             return False
+        if f.jump_started >= 0:
+            return False
         # A super costs stamina too, so it can't be fired while gassed out
         if not self._spend(f, TUNING["super_stamina_cost"], now, who):
             return False
@@ -290,6 +329,8 @@ class CombatMatch:
         f, now = self.f[who], self.t
         if now < f.block_cooldown_until or now < f.staggered_until:
             return
+        if f.jump_started >= 0:
+            return
         if not self._spend(f, TUNING["defend_cost"], now, who):
             return
         f.recent_block_presses = [
@@ -306,14 +347,98 @@ class CombatMatch:
         f.block_cooldown_until = now + win + TUNING["block_cooldown_ms"]
         self._push({"t": round(now), "kind": "defend", "who": who})
 
+    def input_move(self, who: int, direction: int) -> None:
+        """Hold a direction (world space). Applied on the next tick."""
+        if not self.over and direction in (-1, 0, 1):
+            self.f[who].move_dir = direction
+
+    def input_jump(self, who: int) -> None:
+        if self.over:
+            return
+        f, now = self.f[who], self.t
+        if (f.jump_started >= 0 or now < f.jump_ready_at or f.phase == "windup"
+                or f.block_opened_at >= 0 or now < f.staggered_until):
+            return
+        if not self._spend(f, TUNING["jump_cost"], now, who):
+            return
+        f.jump_started, f.jump_dir = now, f.move_dir
+        self._push({"t": round(now), "kind": "jump", "who": who})
+
+    # ---------------------------------------------------------- movement
+
+    @property
+    def gap(self) -> float:
+        return self.f[1].x - self.f[0].x
+
+    def airborne(self, who: int) -> bool:
+        """High enough off the ground for a punch to pass underneath."""
+        f = self.f[who]
+        return f.jump_started >= 0 and (
+            TUNING["jump_clear_from"] <= self.t - f.jump_started <= TUNING["jump_clear_to"]
+        )
+
+    def in_reach(self, who: int, kind: AttackKind, lunge: bool = False) -> bool:
+        if kind == "super":
+            return True
+        return self.gap <= TUNING[f"reach_{kind}"] + (TUNING["lunge"] if lunge else 0)
+
+    def _place(self) -> None:
+        """Keep both inside the arena and never closer than min_gap."""
+        a, b, w, near = self.f[0], self.f[1], TUNING["arena_w"], TUNING["min_gap"]
+        if (overlap := near - (b.x - a.x)) > 0:
+            a.x -= overlap / 2
+            b.x += overlap / 2
+        a.x = min(max(a.x, near / 2), w - near * 1.5)
+        b.x = max(min(b.x, w - near / 2), a.x + near)
+        a.x = min(a.x, b.x - near)
+
+    def _move(self, dt_ms: float) -> None:
+        now = self.t
+        for who, f in enumerate(self.f):
+            if f.move_dir != f.logged_dir:  # at most one entry per tick
+                f.logged_dir = f.move_dir
+                self._push({"t": round(now), "kind": "move", "who": who, "dir": f.move_dir})
+            forward = 1 if who == 0 else -1
+            if f.jump_started >= 0 and now - f.jump_started >= TUNING["jump_ms"]:
+                f.jump_started = -1.0
+                f.jump_ready_at = now + TUNING["jump_cooldown_ms"]
+            if f.phase == "windup":
+                # Every strike steps in; a super charges the whole distance.
+                stop = TUNING["min_gap"] if f.attack_kind == "super" \
+                    else TUNING[f"reach_{f.attack_kind}"] * 0.8
+                dist = TUNING["arena_w"] if f.attack_kind == "super" else TUNING["lunge"]
+                step = dist * dt_ms / f.windup_ms(f.attack_kind)
+                f.x += forward * max(0.0, min(step, self.gap - stop))
+                continue
+            d = f.jump_dir if f.jump_started >= 0 else f.move_dir
+            if not d or now < f.staggered_until or f.block_opened_at >= 0:
+                continue
+            v = TUNING["walk_speed"] if d == forward else TUNING["back_speed"]
+            v *= 0.85 + f.stats.speed / 400   # fast agents have better feet
+            if f.jump_started < 0 and (f.is_exhausted(now) or f.phase == "cooldown"):
+                v *= 0.5
+            f.x += d * v * dt_ms / 1000
+        self._place()
+
+    def _knock(self, victim: int, dist: float) -> None:
+        """Push a fighter back; against the wall, the attacker recoils."""
+        away = -1 if victim == 0 else 1
+        v, a, half = self.f[victim], self.f[1 - victim], TUNING["min_gap"] / 2
+        room = v.x - half if victim == 0 else TUNING["arena_w"] - half - v.x
+        moved = min(dist, max(0.0, room))
+        v.x += away * moved
+        a.x -= away * (dist - moved) * 0.6
+        self._place()
+
     # --------------------------------------------------------------- tick
 
     def tick(self, dt_ms: float) -> None:
         if self.over:
             return
-        self.events = []
         self.t += dt_ms
         now = self.t
+
+        self._move(dt_ms)
 
         for f in self.f:
             regen = (
@@ -378,6 +503,14 @@ class CombatMatch:
         dfd = self.f[d_idx]
         now, kind = self.t, atk.attack_kind
         is_super = kind == "super"
+
+        jumped = kind == "light" and self.airborne(d_idx)
+        if jumped or not self.in_reach(attacker_idx, kind):
+            self._push({"t": round(now), "kind": "whiff", "who": attacker_idx,
+                        "attack": kind, "jumped": jumped})
+            atk.phase = "cooldown"
+            atk.phase_ends_at = now + atk.cooldown_ms()
+            return
 
         base = (
             TUNING["super_base"] if is_super
@@ -475,6 +608,9 @@ class CombatMatch:
                 "who": attacker_idx, "attack": kind, "dmg": taken,
                 "crit": crit, "target_hp": dfd.hp,
             })
+        if not is_parry:
+            push = TUNING[f"knockback_{kind}"]
+            self._knock(d_idx, push * 0.5 if block_open else push)
 
         atk.phase = "cooldown"
         atk.phase_ends_at = now + (

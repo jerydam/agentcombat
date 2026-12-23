@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
+import { useNetwork } from '@/lib/network';
 import { cn } from '@/lib/utils';
 import {
   Award, Coins, Dumbbell, Flame, Gauge, Medal, Plus, Shield, ShoppingBag,
@@ -73,6 +74,8 @@ function Card({ title, children, tone = 'default' }: {
 
 export function GuideView() {
   const [open, setOpen] = useState(false);
+  const { id, label, symbol } = useNetwork();
+  const starknet = id === 'starknet';
 
   return (
     <div className="mx-auto max-w-5xl">
@@ -80,8 +83,8 @@ export function GuideView() {
         <h1 className="font-display text-2xl font-bold tracking-wide text-steel sm:text-3xl">HOW IT ALL WORKS</h1>
         <div className="split-line mt-2 w-40" />
         <p className="mt-3 max-w-2xl text-sm text-muted-foreground">
-          Agent Arena in full: mint an AI fighter as an NFT on Botchain, level it through
-          real-time combat, kit it out, and compete for BOT in solo stakes, duels, leagues
+          Agent Arena in full: mint an AI fighter as an NFT on {label}, level it through
+          real-time combat, kit it out, and compete for {symbol} in solo stakes, duels, leagues
           and tournaments. Everything below is how the game actually behaves — the exact
           numbers the engine and contracts use.
         </p>
@@ -119,14 +122,14 @@ export function GuideView() {
             <ol className="space-y-2 text-sm text-muted-foreground">
               <li>
                 <b className="text-foreground">1. Sign in with Google.</b> A wallet is created
-                for you automatically — no extension, no seed phrase to write down first. You
+                for you automatically, on Base and Starknet — no extension, no seed phrase to write down first. You
                 set a 6-digit PIN, which authorises transactions. Prefer your own wallet?
-                &quot;Use my own wallet&quot; is there too.
+                &quot;Use my own wallet&quot; is there too{starknet && ' (Ready or Braavos)'}.
               </li>
               <li>
                 <b className="text-foreground">2. Fund your wallet.</b> Open{' '}
                 <Link href="/wallet" className="text-primary hover:underline">Wallet</Link>, copy
-                your address, and send BOT to it on Botchain (chain id 968). You need a little
+                your address, and send {symbol} to it on {label}. You need a little
                 for gas before minting, and more if you want to stake on fights.
               </li>
               <li><b className="text-foreground">3. Mint an agent</b> at <Link href="/create" className="text-primary hover:underline">Mint Agent</Link>. Minting itself is free — you only pay gas.</li>
@@ -144,7 +147,7 @@ export function GuideView() {
                 recovery phrase is available under{' '}
                 <Link href="/wallet" className="text-primary hover:underline">Wallet</Link> — enter
                 your PIN and you can read the twelve words, import them into MetaMask, and walk
-                away with your agents and BOT whenever you like.
+                away with your agents and {symbol} whenever you like.
               </p>
               <p className="pt-1">
                 Set your <b className="text-foreground">security questions</b> as soon as you sign
@@ -195,14 +198,20 @@ export function GuideView() {
           <section className="space-y-4">
             <H id="combat" icon={Swords}>Live combat</H>
             <p className="text-sm text-muted-foreground">
-              Real-time, 90 seconds, two buttons. The server owns every rule — your client
+              Real-time, 90 seconds. One thumb moves, the other fights. The server owns every rule — your client
               only sends taps, so a modified client gains nothing. Play it in landscape.
             </p>
 
+            <Card title="Moving">
+              <div><b className="text-foreground">Hold ◀ ▶</b> — walk. Strikes miss if you are too far apart; every strike also steps you in.</div>
+              <div><b className="text-foreground">JUMP</b> — a light punch passes under you. Kicks and supers still catch you, and you can&apos;t attack or block in the air. Costs 10 stamina.</div>
+              <div><b className="text-foreground">Keyboard</b> — A / D walk, W jump, J punch, K kick, L defend, I super.</div>
+            </Card>
+
             <div className="grid gap-4 sm:grid-cols-2">
               <Card title="Attacking">
-                <div><b className="text-foreground">Tap ATK</b> — light attack. Base 12 damage, short wind-up, 12 stamina.</div>
-                <div><b className="text-foreground">Hold ATK ~0.4s</b> — heavy attack. Base 22 damage, 1.6× the wind-up, 22 stamina.</div>
+                <div><b className="text-foreground">Tap ATK</b> — light attack, a stretching punch. Base 12 damage, short wind-up, 12 stamina.</div>
+                <div><b className="text-foreground">Hold ATK ~0.4s</b> — heavy attack, a long kick. Base 22 damage, 1.6× the wind-up, 22 stamina.</div>
                 <p className="pt-1">
                   Damage scales with <b>(1 + ATK ÷ 200)</b> and is reduced by the target&apos;s
                   <b> DEF ÷ (DEF + 150)</b>. Crits are 5% + 0.15% per INT, for 1.5× damage.
@@ -286,7 +295,7 @@ export function GuideView() {
             <Card>
               <p>
                 In <Link href="/combat" className="text-primary hover:underline">Combat</Link> you can
-                stake BOT on a fight against the house AI. Your stake is escrowed in the
+                stake {symbol} on a fight against the house AI. Your stake is escrowed in the
                 SoloArena contract before the fight starts.
               </p>
               <div className="pt-2">
@@ -309,8 +318,8 @@ export function GuideView() {
             <H id="avatars" icon={ShoppingBag}>Avatars, boosts &amp; powers</H>
             <p className="text-sm text-muted-foreground">
               The <Link href="/market" className="text-primary hover:underline">Market</Link> sells three
-              different things. Pay with achievement points or BOT —{' '}
-              <b className="text-foreground">1,000 points = $1</b> of BOT, same value either way.
+              different things. Pay with achievement points or {symbol} —{' '}
+              <b className="text-foreground">1,000 points = $1</b> of {symbol}, same value either way.
             </p>
 
             <div className="grid gap-4 sm:grid-cols-3">
@@ -325,23 +334,23 @@ export function GuideView() {
               </Card>
               <Card title="Boosts">
                 Consumed to write <b>permanent stat points on-chain</b> to one agent.
-                One-time use.
+                One-time use.{starknet && ' Base only for now.'}
               </Card>
             </div>
 
             <Card title="Avatar tiers — what the money buys">
               <p className="pb-2">
-                Measured over 1,400 simulated fights per avatar against an opponent with no
+                Measured over 3,200 simulated fights per avatar against an opponent with no
                 avatar equipped:
               </p>
-              <Row k="Common (600–800 pts)" v="+0 to +2% win rate" />
-              <Row k="Uncommon (1,000–1,200)" v="+1 to +3%" />
-              <Row k="Rare (1,500–2,000)" v="+2 to +8%" />
-              <Row k="Epic (2,500–3,500)" v="+5 to +11%" />
+              <Row k="Common (600–800 pts)" v="+1 to +3% win rate" />
+              <Row k="Uncommon (1,000–1,200)" v="+1 to +2%" />
+              <Row k="Rare (1,500–2,000)" v="+2 to +5%" />
+              <Row k="Epic (2,500–3,500)" v="+3 to +7%" />
               <Row k="Legendary (4,000)" v="+13%" />
               <p className="pt-2">
-                Each avatar has a personality, not just bigger numbers — Berserker hits
-                hardest but takes more damage; Titan is armoured but swings slower. The best
+                Each avatar has a personality, not just bigger numbers — Rageon hits
+                hard but takes more damage; Vixen charges the super fastest. The best
                 avatar turns a coin flip into roughly 2:1, so it&apos;s worth paying for, but a
                 better player on a cheap avatar still beats a worse one on an expensive one.
               </p>
@@ -384,7 +393,7 @@ export function GuideView() {
               These are the challenge / quick-match battles further down the Arena page. Both
               agents are resolved by the deterministic engine from a seed fixed on-chain, and
               the result is submitted with a hash of the full replay. You choose the matchup
-              and the wager; nobody taps a button. This is the one that supports BOT wagers,
+              and the wager; nobody taps a button. This is the one that supports {symbol} wagers,
               and the one to use against players who are offline.
             </Card>
 
@@ -401,7 +410,7 @@ export function GuideView() {
               </Card>
               <Card title="Challenge — optional wager">
                 <p>
-                  Post a challenge against a specific agent with a BOT stake. The other player
+                  Post a challenge against a specific agent with a {symbol} stake. The other player
                   must <b>accept</b> and match it. Winner takes the pot minus a 2.5% fee.
                 </p>
                 <p className="pt-1">
