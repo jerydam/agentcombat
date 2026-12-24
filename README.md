@@ -5,9 +5,9 @@
 Players mint AI-powered fighter NFTs called Agents, then battle in real
 time — landscape mobile, two thumbs, ATTACK and DEFEND — with wins,
 losses, XP, evolution, and prize money all settled on-chain. When you're
-not around, your Agent fights for itself: its on-chain personality drives
-an autonomous AI that defends your league fixtures, staffs the practice
-arena, and takes over if you disconnect mid-match.
+not around, your Agent fights for you: a small neural network, trained on the
+fights you play, copies how you attack, defend and use your super. It takes
+challenges, plays your league matches and steps in if you disconnect.
 
 Live gameplay is server-authoritative (clients only send taps, so
 modified clients and autoclickers gain nothing), every battle log is
@@ -21,15 +21,18 @@ of the network you're playing on: ETH on Base, STRK on Starknet.
 
 ### The fight
 
-Rotate your phone (the game auto-rotates and goes fullscreen). One thumb
-moves, the other fights:
+On a phone the lobby is upright; the screen turns to landscape when the
+countdown starts. There are two
+buttons, ATTACK and DEFEND; swipes do the rest:
 
-- **◀ ▶** — walk. Strikes miss when you are too far apart, and hits knock
-  fighters back.
-- **SKILL / SUPER** — unique to each fighter; both rule tables are in
-  `agentcombat-backend/app/combat/abilities.py`. Solo is open to every fighter;
-  multiplayer only to ones the wallet has bought.
-- **JUMP** — a light punch passes under you; kicks and supers don't. You
+- **Moving is automatic** — a fighter walks back into range after a knockback.
+  Strikes thrown from too far away miss.
+- **Swipe down: skill** and **SUPER** (ATK turns into it when the meter is
+  full) — unique to each fighter; both rule tables are in
+  `agentcombat-backend/app/combat/abilities.py`. Every fight
+  needs an agent the wallet owns. It fights plain, without a skill, until
+  the wallet buys or redeems a fighter; leagues and multiplayer need one. In solo you pick the opponent.
+- **Swipe up: jump** — a light punch passes under you; kicks and supers don't. You
   can't attack or block in the air.
 - **ATTACK** — tap for a *light* stretching punch, hold ≥350ms for a
   *heavy* kick (slower wind-up, +80% damage, punches through sloppy blocks).
@@ -38,7 +41,9 @@ moves, the other fights:
   **PERFECT PARRY** — zero damage, the attacker staggers for half a
   second, and (with the right evolution) you counter automatically.
 
-On a keyboard: A/D walk, W jump, J punch, K kick, L defend, U skill, I super.
+Players drag and resize the controls in Settings → Arrange buttons.
+
+On a keyboard: W jump, J punch, K kick, L defend, U skill, I super.
 
 Positions, reach and hits are all decided by the server; the client only
 draws them.
@@ -165,7 +170,10 @@ agentcombat/
 ├── agentcombat_cairo/       Starknet: the same contracts in Cairo
 ├── agentcombat-backend/
 │   ├── app/
-│   │   ├── combat/          realtime engine, bot AI, WebSocket rooms
+│   │   ├── combat/          realtime engine, bot AI, learned agents
+│   │   │                    (mind.py), WebSocket rooms
+│   │   ├── learning.py      stores fights, trains each agent
+│   │   ├── league_play.py   league matches between agents, exact replays
 │   │   ├── engine/          deterministic simulator, personalities,
 │   │   │                    league fixtures, tournaments, memory
 │   │   ├── chain/           Base + Starknet clients, listeners, signatures
@@ -173,8 +181,29 @@ agentcombat/
 │   │   └── routers/         REST + WebSocket API
 │   ├── tests/               engine + combat + market suites
 │   └── Dockerfile           Koyeb-ready
+├── agentcombat-wallet/      social-login wallets: encrypted seeds, PIN, key export
+├── render.yaml              one-click Render setup for the wallet service
 └── agentcombat-frontend/    Next.js app (all pages + combat renderer)
 ```
+
+---
+
+## How agents learn
+
+- Every tick of a fight, the server notes what the player could see and what
+  they did, "nothing" included. `mind.py` fits a network to the agent's last
+  40 fights (behaviour cloning, numpy, about half a second) after each one.
+- Under 5 fights the agent shares the fight with the house rules for its
+  personality. In `measure_mind.py`, with simulated players, agents were
+  recognisably their own player's 62% of the time after 5 fights, 75% after
+  10 and over 90% after 20. Expect less from real, less regular people.
+- A fight teaches only if the player proved they own the wallet (one signature
+  per device), because league prizes ride on what an agent learned.
+- Trained agents never play staked solo fights: one left running could drain
+  the prize pool.
+- A league match's log holds the seed, both fighters and every input, so the
+  engine plays it back exactly. Changing the fight rules ends that for older
+  matches, and the site says so.
 
 ---
 
@@ -184,20 +213,18 @@ The player picks **Base** or **Starknet** in the header. The wallet,
 contracts, token, explorer and API all follow that choice, and the page
 reloads on a switch so nothing carries over.
 
-Agent, battle and league ids start at 1 on each chain, so the networks
-never share data: run **one backend instance per network, each with its own
-database**.
+**One backend serves both**: Base at `/`, Starknet under `/starknet`
+(`app/both.py`). Agent, battle and league ids start at 1 on each chain, so
+the two never share data. Starknet's tables go in their own `game_starknet`
+schema of the same database, created on first start.
 
-| | Base instance | Starknet instance |
-|---|---|---|
-| `NETWORK` | `base` | `starknet` |
-| `NETWORK` | `base` or `starknet` |
-| `DATABASE_URL` | its own database | a **different** database |
-| Frontend variable | `NEXT_PUBLIC_API_URL` | `NEXT_PUBLIC_STARKNET_API_URL` |
-| Local port | 8000 | 8001 |
+Starknet results are submitted by the account in `STARKNET_SERVER_ADDRESS`
+and `STARKNET_SERVER_PRIVATE_KEY`. Without them only free practice works
+there.
 
-If `NEXT_PUBLIC_STARKNET_API_URL` is unset in production, the switcher is
-hidden and the app is Base only.
+To run Starknet as a separate service instead, start one with
+`NETWORK=starknet` and point `NEXT_PUBLIC_STARKNET_API_URL` at it. Never run
+both at once: two servers would submit results from the same account.
 
 Stat serums (`boostStats`) are not in the Starknet contracts, so the
 Starknet market doesn't sell them.
@@ -267,12 +294,14 @@ The backend ships with a production `Dockerfile` (see `agentcombat-backend/`).
 
 | Variable | Value |
 |---|---|
-| `NETWORK` | `base` or `starknet` |
-| `DATABASE_URL` | Supabase **session pooler** string as `postgresql+asyncpg://...` |
+| `NETWORK` | `base` (serves both networks) |
+| `DATABASE_URL` | Supabase **transaction pooler** string (port 6543) |
+| `DATABASE_SCHEMA` | `game_base`: a private area for Base's tables. Starknet always uses `game_starknet` |
 | `RPC_URL` | Base RPC |
 | `CHAIN_ID` | `84532` (Sepolia) or `8453` (mainnet) |
 | `AGENT_NFT_ADDRESS` … `SHOP_ADDRESS` | from the deploy output |
 | `GAME_SERVER_PRIVATE_KEY` | the game server key (keep it funded — it pays result gas) |
+| `STARKNET_SERVER_ADDRESS`, `STARKNET_SERVER_PRIVATE_KEY` | the Starknet game server account (keep it funded with STRK) |
 | `BOT_OWNER_ADDRESS` | the wallet that minted the house bots |
 | `CORS_ORIGINS` | your frontend URL(s), comma-separated |
 
@@ -281,10 +310,32 @@ The backend ships with a production `Dockerfile` (see `agentcombat-backend/`).
    (the combat rooms need them).
 
 Local dev instead: `pip install -r requirements.txt && uvicorn
-app.main:app --reload` (add `--port 8001` for the Starknet instance; SQLite by default, chain env optional — the
+app.main:app --reload` (SQLite by default, chain env optional — the
 practice arena works with none of it).
 
-### 3. Frontend
+### 3. Wallet service — one for both networks
+
+`agentcombat-wallet/` gives each login one wallet with Base, Starknet, Solana
+and Stellar addresses. No other app uses these wallets.
+
+1. Supabase project `isdziqgcwrrcwutfhcts` (herlux) holds the wallet, in its own
+   private `wallet` schema. Turn on **Google** under
+   Authentication → Providers, and add `https://<your site>/auth/callback` to
+   Authentication → URL Configuration → Redirect URLs.
+2. Render → **New → Blueprint** → this repo. Fill in `DATABASE_URL` (session
+   pooler string); the rest is in `render.yaml`. Missing tables are created on start.
+3. **Back up `WALLET_ENC_KEY`** from Render's Environment page. Without it no
+   wallet can be opened again. Never change it once players exist.
+4. Open `/health` on the new address: it should say `{"ok":true}`.
+5. Website: set `NEXT_PUBLIC_WALLET_API` to that address, and
+   `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` to the same Supabase project.
+
+Optional, all off until set (see `agentcombat-wallet/.env.example`): Telegram
+login, and a funder account that sets up players' Starknet accounts for free.
+Other logins (Discord, X, email, phone, passkeys...) work once they are switched on in
+Supabase, but the website only shows a Google button so far.
+
+### 4. Frontend
 
 ```bash
 cd agentcombat-frontend
@@ -312,6 +363,11 @@ cd agentcombat-backend
 python tests/test_networks.py # signatures, listeners, purchases on both networks
 python tests/test_engine.py   # deterministic sim: balance, determinism, tiers
 python tests/test_combat.py   # realtime: anti-mash, rate caps, parries
+python tests/test_minds.py    # agents that learn: training, modes, leagues, replays
+python tests/measure_mind.py  # how many fights until an agent resembles its player
+
+cd ../agentcombat-wallet      # needs an empty local Postgres
+TEST_DATABASE_URL=postgresql://postgres@localhost:5433/postgres python tests/test_wallet.py
 ```
 
 ## License

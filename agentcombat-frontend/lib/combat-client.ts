@@ -25,6 +25,9 @@ export interface FighterSnap {
   move: -1 | 0 | 1;
   /** match time the current jump began, -1 on the ground */
   jump_started: number;
+  /** match times a block and a jump are possible again; missing on older servers */
+  block_ready_at?: number;
+  jump_ready_at?: number;
   /** match time the signature move is ready again; null = this fighter has none */
   skill_ready_at: number | null;
   /** its full cooldown, ms */
@@ -79,7 +82,8 @@ export type ServerMsg =
   | { kind: 'error'; message: string }
   // --- live PvP ---
   | { kind: 'queued'; private: boolean; code: string | null; waiting: number }
-  | { kind: 'matched'; you: 0 | 1; opponent: OpponentInfo }
+  // name and skin: whose side you're watching, in a league replay
+  | { kind: 'matched'; you: 0 | 1; opponent: OpponentInfo; name?: string; skin?: string }
   | { kind: 'no_match'; message: string }
   | { kind: 'opponent_left'; message: string }
   | StateMsg
@@ -90,6 +94,8 @@ export type ServerMsg =
       log: any;
       reward?: RewardInfo;
       stake?: StakeInfo;
+      /** your agent learned from this fight; null = too little happened to learn from */
+      lesson?: { fights: number; full_at: number } | null;
     };
 
 function wsBase(): string {
@@ -106,6 +112,11 @@ export function combatWsUrl(params: Record<string, string | number>): string {
   return `${wsBase()}/ws/combat/practice?${qs(params)}`;
 }
 
+/** A league match again, as the agents fought it. */
+export function replayWsUrl(league: number, match: number): string {
+  return `${wsBase()}/ws/combat/replay?${qs({ league, match })}`;
+}
+
 /** Live player-vs-player. Pass `room` for a private match with a friend. */
 export function pvpWsUrl(params: Record<string, string | number>): string {
   return `${wsBase()}/ws/combat/pvp?${qs(params)}`;
@@ -113,11 +124,18 @@ export function pvpWsUrl(params: Record<string, string | number>): string {
 
 // ------------------------------------------------------------- settings
 
+export type ControlId = 'atk' | 'def';
+/** Centre of each control as a share of the stage (0..1), and its size in px. */
+export type ControlLayout = Record<ControlId, { x: number; y: number; size: number }>;
+
+export const DEFAULT_LAYOUT: ControlLayout = {
+  atk: { x: 0.9, y: 0.76, size: 112 },
+  def: { x: 0.1, y: 0.76, size: 100 },
+};
+
 export interface CombatSettings {
-  swapButtons: boolean; // attack on the left, movement on the right
-  buttonSize: number; // px
+  layout: ControlLayout;
   buttonOpacity: number; // 0..1
-  buttonRaise: number; // px from bottom
   masterVolume: number; // 0..1
   sfx: boolean;
   haptics: boolean;
@@ -126,10 +144,8 @@ export interface CombatSettings {
 }
 
 export const DEFAULT_SETTINGS: CombatSettings = {
-  swapButtons: false,
-  buttonSize: 96,
+  layout: DEFAULT_LAYOUT,
   buttonOpacity: 0.85,
-  buttonRaise: 24,
   masterVolume: 0.7,
   sfx: true,
   haptics: true,

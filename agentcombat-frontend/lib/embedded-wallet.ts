@@ -31,13 +31,11 @@ import { getSupabase } from './supabase';
  * leaves it; until that exists this is the only workable design.
  */
 
-const WALLET_API =
-  process.env.NEXT_PUBLIC_WALLET_API ||
-  'https://thoughtful-carmencita-faucetdrops-02a54589.koyeb.app';
+/** agentcombat-wallet. No fallback: a login must never go to another service. */
+const WALLET_API = (process.env.NEXT_PUBLIC_WALLET_API ?? '').replace(/\/$/, '');
 
 /** Ids the wallet service uses to pick which key to export. The EVM key is the
- *  same on every EVM chain, so Base mainnet's id also covers Base Sepolia,
- *  which the service doesn't list. */
+ *  same on every EVM chain, so this also covers Base Sepolia. */
 const KEY_EVM = 8453;
 const KEY_STARKNET = 902;
 
@@ -55,7 +53,7 @@ export interface WalletSession {
 
 export interface WalletMe {
   address: string;
-  wallet_type: 'embedded' | 'external';
+  wallet_type: 'embedded';
   linked_socials: string[];
   created_at: string;
   has_pin: boolean;
@@ -139,6 +137,7 @@ async function req<T>(
   path: string,
   opts: { method?: string; body?: unknown; token?: string } = {},
 ): Promise<T> {
+  if (!WALLET_API) throw new Error('Google sign-in is not configured: set NEXT_PUBLIC_WALLET_API.');
   const res = await fetch(`${WALLET_API}${path}`, {
     method: opts.method ?? 'GET',
     cache: 'no-store',
@@ -166,7 +165,7 @@ async function req<T>(
 
 // ----------------------------------------------------------- social login
 
-export type SocialProvider = 'google' | 'twitter' | 'discord' | 'github';
+export type SocialProvider = 'google';
 
 /**
  * Social login goes through Supabase OAuth, which is what the wallet service
@@ -415,21 +414,6 @@ export const walletApi = {
   resetPin: (token: string, pin: string, resetGrant: string) =>
     req<{ success: boolean }>('/wallet/reset-pin', {
       method: 'POST', token, body: { pin, reset_grant: resetGrant },
-    }),
-
-  /** Supabase providers send `supabase_token`; telegram/farcaster send `credential`. */
-  linkSocial: (
-    token: string,
-    provider: string,
-    auth: { supabase_token: string } | { credential: string },
-  ) =>
-    req<{ linked_socials: string[] }>('/wallet/link-social', {
-      method: 'POST', token, body: { provider, ...auth },
-    }),
-
-  unlinkSocial: (token: string, provider: string) =>
-    req<{ linked_socials: string[] }>('/wallet/unlink-social', {
-      method: 'DELETE', token, body: { provider },
     }),
 };
 

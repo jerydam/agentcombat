@@ -7,8 +7,7 @@ import { AVATARS } from '@/lib/avatars';
 import { cn } from '@/lib/utils';
 import {
   Award, Coins, Dumbbell, Flame, Gauge, Medal, Plus, Shield, ShoppingBag,
-  Swords, Trophy, Users, Wallet, Zap,
-} from 'lucide-react';
+  Swords, Trophy, Users, Wallet, Zap, Brain } from 'lucide-react';
 
 /**
  * The manual. Everything a player needs, in the order they'll need it.
@@ -29,6 +28,7 @@ interface Section {
 const SECTIONS: Section[] = [
   { id: 'start', label: 'Getting started', icon: Wallet },
   { id: 'agents', label: 'Your agents', icon: Zap },
+  { id: 'learning', label: 'Teaching your agent', icon: Brain },
   { id: 'combat', label: 'Live combat', icon: Swords },
   { id: 'super', label: 'The super meter', icon: Flame },
   { id: 'staking', label: 'Staking & payouts', icon: Coins },
@@ -195,18 +195,49 @@ export function GuideView() {
             </Card>
           </section>
 
+          {/* =============================================== LEARNING */}
+          <section className="space-y-4">
+            <H id="learning" icon={Brain}>Teaching your agent</H>
+            <Card>
+              <p>
+                Your agent can learn to <b className="text-foreground">fight like you</b>. Turn learning
+                on in the lobby or on your agent&apos;s page (one free signature per device, for 30 days).
+                After that, every solo and multiplayer fight you play trains it: when you attack,
+                how you defend, and how long you hold your super.
+              </p>
+              <div className="pt-2">
+                <Row k="1 to 4 fights" v="mixes your habits with the house rules" />
+                <Row k="5 fights" v="plays only what it learned" />
+                <Row k="Memory" v="your last 40 fights, newest count most" />
+              </div>
+            </Card>
+            <Card title="What a trained agent does">
+              <ul className="list-inside list-disc space-y-1">
+                <li><b>Spars with you</b>, or fights the house while you watch. No points.</li>
+                <li><b>Takes challenges</b> from other players, even when you&apos;re offline.</li>
+                <li><b>Fights your league matches.</b></li>
+                <li><b>Takes over</b> if you drop out of a multiplayer fight.</li>
+              </ul>
+            </Card>
+            <Card tone="warn" title="What it never does">
+              It never plays a staked solo fight. It also copies you as you are, mistakes included.
+            </Card>
+          </section>
+
           {/* ================================================= COMBAT */}
           <section className="space-y-4">
             <H id="combat" icon={Swords}>Live combat</H>
             <p className="text-sm text-muted-foreground">
-              Real-time, 90 seconds. One thumb moves, the other fights. The server owns every rule — your client
-              only sends taps, so a modified client gains nothing. Play it in landscape.
+              Real-time, 90 seconds. Two buttons: Attack and Defend. The server owns every rule — your client
+              only sends taps, so a modified client gains nothing. Your phone turns to landscape when the countdown starts.
             </p>
 
             <Card title="Moving">
-              <div><b className="text-foreground">Hold ◀ ▶</b> — walk. Strikes miss if you are too far apart; every strike also steps you in.</div>
-              <div><b className="text-foreground">JUMP</b> — a light punch passes under you. Kicks and supers still catch you, and you can&apos;t attack or block in the air. Costs 10 stamina.</div>
-              <div><b className="text-foreground">Keyboard</b> — A / D walk, W jump, J punch, K kick, L defend, U skill, I super.</div>
+              <div><b className="text-foreground">Automatic</b> — your fighter walks into range by itself. Strikes still miss if you throw them too early after being knocked back.</div>
+              <div><b className="text-foreground">Swipe up</b> — jump. A light punch passes under you. Kicks and supers still catch you, and you can&apos;t attack or block in the air. Costs 10 stamina.</div>
+              <div><b className="text-foreground">Swipe down</b> — your fighter&apos;s skill, once it has recharged.</div>
+              <div><b className="text-foreground">Your own layout</b> — Combat → Settings → Arrange buttons. Drag, resize, save.</div>
+              <div><b className="text-foreground">Keyboard</b> — W jump, J punch, K kick, L defend, U skill, I super.</div>
             </Card>
 
             <div className="grid gap-4 sm:grid-cols-2">
@@ -266,8 +297,8 @@ export function GuideView() {
             <H id="super" icon={Flame}>The super meter</H>
             <Card>
               <p>
-                The orange bar under your stamina charges as you fight. When it fills, a third
-                button appears mid-screen: <b className="text-warning">SUPER</b>.
+                The orange bar under your stamina charges as you fight. When it fills, your
+                ATK button turns into <b className="text-warning">SUPER</b> until you use it.
               </p>
               <div className="pt-2">
                 <Row k="Charge per damage dealt" v="+1.25" />
@@ -342,7 +373,7 @@ export function GuideView() {
 
             <Card title="Every fighter has their own skill and super">
               <p className="pb-2">
-                Tap SKILL (U on a keyboard); it recharges after each use. SUPER (I) needs a full
+                Swipe down (U on a keyboard) for the skill; it recharges after each use. SUPER (I) needs a full
                 meter. Every skill strike and every super can be blocked or parried.
               </p>
               {Object.values(AVATARS).map((a) => (
@@ -355,9 +386,9 @@ export function GuideView() {
             </Card>
 
             <Card tone="good" title="Who you can fight as">
-              Against the AI you can play as <b>any fighter</b>, bought or not. Against other
-              people you can only bring <b>fighters you own</b>, and you face the one your
-              opponent brought.
+              You always fight as <b>an agent you minted</b>. It fights plain, with
+              no skill, until you <b>redeem or buy a fighter</b>. Then it fights as that one. In
+              solo you also choose your opponent. Leagues and multiplayer need a fighter.
             </Card>
 
             <Card title="What a pricier fighter buys">
@@ -455,6 +486,12 @@ export function GuideView() {
                 code. Players join before it starts. During the window <b>you trigger your own
                 fixtures</b> whenever you like. After the end time the backend forfeits anything
                 unplayed, computes the table and submits final standings on-chain.
+              </p>
+              <p className="pt-2">
+                Each match is a real fight between the two agents, using what they learned from
+                their owners, their stats and their fighters. You can watch any match again. Turn
+                on <b>Play league matches for me</b> on your agent&apos;s page and it plays the ones
+                you haven&apos;t got to in the last quarter of the league.
               </p>
             </Card>
           </section>

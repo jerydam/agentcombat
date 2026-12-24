@@ -144,7 +144,7 @@ def test_who_may_fight_as_whom():
 
     from app.database import Base, SessionLocal, engine
     from app.main import app
-    from app.models import AgentCache, InventoryItem, SoloGame
+    from app.models import AgentCache, AgentLoadout, InventoryItem, SoloGame
     from app.routers.combat import _house_fighter, ITEM_BY_ID
 
     async def setup():
@@ -158,6 +158,11 @@ def test_who_may_fight_as_whom():
                                   speed=v, intelligence=v, level=lvl))
             for gid in (1, 2):
                 db.add(SoloGame(game_id=gid, agent_id=7, bot_id=1, player="0xa", stake_wei="5"))
+            db.add(AgentCache(token_id=9, owner="0xb", name="A9", attack=70, defense=70,
+                              speed=70, intelligence=70, level=1))
+            db.add(AgentLoadout(token_id=8, skin="av_nyx"))
+            db.add(AgentCache(token_id=10, owner="0xd", name="A10", attack=70, defense=70,
+                              speed=70, intelligence=70, level=1))
             await db.commit()
         await engine.dispose()
     asyncio.run(setup())
@@ -167,22 +172,55 @@ def test_who_may_fight_as_whom():
     import anyio.from_thread
     with anyio.from_thread.start_blocking_portal() as portal:
         c.portal = portal
-        for url in ("wallet=0xa&fighter=av_titan", "wallet=0xa", "wallet=0xc&fighter=av_nyx"):
+        for url in ("wallet=0xa&fighter=av_nyx", "wallet=0xa&agent_id=9&fighter=av_nyx",
+                    "wallet=0xc&fighter=av_nyx"):
             with c.websocket_connect(f"/ws/combat/pvp?{url}") as ws:
                 assert ws.receive_json()["kind"] == "error", url
-        with c.websocket_connect("/ws/combat/pvp?wallet=0xa&fighter=av_nyx&room=z") as a:
+        with c.websocket_connect("/ws/combat/pvp?wallet=0xa&agent_id=7&fighter=av_nyx&room=z") as a:
             assert a.receive_json()["kind"] == "queued"
-            with c.websocket_connect("/ws/combat/pvp?wallet=0xb&fighter=av_titan&room=z") as b:
+            with c.websocket_connect("/ws/combat/pvp?wallet=0xb&agent_id=9&fighter=av_titan&room=z") as b:
                 assert b.receive_json()["kind"] == "queued"
                 assert a.receive_json()["opponent"]["skin"] == "av_titan"
                 assert b.receive_json()["opponent"]["skin"] == "av_nyx"
-        # solo: anyone, without owning them
-        with c.websocket_connect("/ws/combat/practice?wallet=0xc&fighter=av_seraph") as ws:
-            assert ws.receive_json()["opponent"]["skin"] in ab.ABILITIES
+        # an agent but no fighter: no multiplayer, no leagues, and solo as the plain agent
+        with c.websocket_connect("/ws/combat/pvp?wallet=0xd&agent_id=10&fighter=av_nyx") as ws:
+            assert "need a fighter" in ws.receive_json()["message"]
+        import time
+        from unittest.mock import AsyncMock, patch
+        with patch("app.routers.leagues.verify_signature", AsyncMock()):
+            async def league():
+                from app.models import Fixture, LeagueRecord
+                now = int(time.time())
+                async with SessionLocal() as db:
+                    db.add(LeagueRecord(league_id=1, seed="1", start_time=now - 9, end_time=now + 999,
+                                        entrants=[9, 10], status="active"))
+                    await db.flush()
+                    db.add(Fixture(league_id=1, idx=0, initiator=10, opponent=9))
+                    db.add(Fixture(league_id=1, idx=1, initiator=9, opponent=10))
+                    await db.commit()
+            portal.call(league)
+            play = lambda i, w: c.post(f"/leagues/1/fixtures/{i}/play", json={"wallet": w, "signature": "0x"})
+            assert play(0, "0xd").status_code == 403
+            assert play(1, "0xb").status_code == 200
+        with c.websocket_connect("/ws/combat/practice?wallet=0xd&agent_id=10&fighter=av_nyx") as ws:
             m = ws.receive_json()
             while m["kind"] != "state":
                 m = ws.receive_json()
-            assert m["fighters"][0]["skill_cd"] == ab.ABILITIES["av_seraph"].cooldown_ms
+            assert m["fighters"][0]["skill_ready_at"] is None
+        # no agent, or someone else's: no solo and no training
+        for bad in ("", "wallet=0xa", "wallet=0xc&agent_id=7", "wallet=0xa&agent_id=9",
+                    "agent_id=7", "wallet=0xa&agent_id=x", "wallet=0xc&tutorial=1"):
+            with c.websocket_connect(f"/ws/combat/practice?{bad}") as ws:
+                assert "Mint an agent" in ws.receive_json()["message"], bad
+        with c.websocket_connect("/ws/combat/practice?wallet=0xa&agent_id=7&tutorial=1") as ws:
+            assert ws.receive_json()["kind"] != "error"
+        # solo: you choose the opponent; a fighter you don't own falls back to the equipped one
+        with c.websocket_connect("/ws/combat/practice?wallet=0xa&agent_id=8&fighter=av_seraph&opponent=av_titan") as ws:
+            assert ws.receive_json()["opponent"]["skin"] == "av_titan"
+            m = ws.receive_json()
+            while m["kind"] != "state":
+                m = ws.receive_json()
+            assert m["fighters"][0]["skill_cd"] == ab.ABILITIES["av_nyx"].cooldown_ms
 
         # staked: every way to ask for a weak opponent is ignored
         from app.combat.rooms import manager
@@ -201,7 +239,7 @@ def test_who_may_fight_as_whom():
         assert room.match and any(b.who == 0 for b in room.bots), "the AI took over"
         assert sum(r.solo_game_id == 1 for r in manager.rooms.values()) == 1
         # someone else's wallet, or training, must not use up the stake
-        for bad in ("wallet=0xc&game_id=2", "wallet=0xa&game_id=2&tutorial=1"):
+        for bad in ("wallet=0xc&game_id=2", "wallet=0xa&agent_id=7&game_id=2&tutorial=1"):
             with c.websocket_connect(f"/ws/combat/practice?{bad}") as ws:
                 ws.receive_json()
 
@@ -219,6 +257,10 @@ def test_who_may_fight_as_whom():
 
     for _ in range(40):  # with money on it, never someone weaker
         assert ITEM_BY_ID[_house_fighter("av_zenith", True)].point_price >= ITEM_BY_ID["av_zenith"].point_price
+    cheap = min(ab.ABILITIES, key=lambda f: ITEM_BY_ID[f].point_price)
+    assert _house_fighter("av_zenith", False, cheap) == cheap
+    assert _house_fighter("av_zenith", True, cheap) != cheap
+    assert _house_fighter("", True, "nobody") in ab.ABILITIES
 
 
 if __name__ == "__main__":

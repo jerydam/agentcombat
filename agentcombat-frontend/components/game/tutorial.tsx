@@ -3,7 +3,7 @@
 import { useNetwork } from '@/lib/network';
 import { cn } from '@/lib/utils';
 import type { FighterSnap } from '@/lib/combat-client';
-import { Check, ChevronRight, Shield, Swords, Flame, Gauge, ChevronsUp, MoveHorizontal, Sparkles } from 'lucide-react';
+import { Check, ChevronRight, Shield, Swords, Flame, Gauge, ChevronsUp, Sparkles } from 'lucide-react';
 
 /**
  * The training curriculum.
@@ -16,7 +16,7 @@ import { Check, ChevronRight, Shield, Swords, Flame, Gauge, ChevronsUp, MoveHori
  * window.
  */
 
-export type Highlight = 'move' | 'jump' | 'atk' | 'atk-hold' | 'def' | 'super' | 'skill' | null;
+export type Highlight = 'jump' | 'atk' | 'atk-hold' | 'def' | 'super' | 'skill' | null;
 
 export interface Lesson {
   id: string;
@@ -43,20 +43,9 @@ const mine = (e: any) => e.who === 0;
 
 export const LESSONS: Lesson[] = [
   {
-    id: 'move',
-    title: 'Move',
-    instruction: 'HOLD an arrow button to walk forward or back.',
-    detail:
-      'Strikes only land when you are close enough. Step in to attack, step back to make theirs miss.',
-    highlight: 'move',
-    icon: MoveHorizontal,
-    need: 1,
-    match: (e) => mine(e) && e.kind === 'move' && e.dir !== 0,
-  },
-  {
     id: 'jump',
     title: 'Jump',
-    instruction: 'TAP the JUMP button.',
+    instruction: 'SWIPE up anywhere on the screen.',
     detail:
       'A punch passes under you while you are in the air. Kicks and supers still catch you, and you cannot block or attack until you land.',
     highlight: 'jump',
@@ -90,7 +79,7 @@ export const LESSONS: Lesson[] = [
   {
     id: 'skill',
     title: 'Skill',
-    instruction: 'TAP the SKILL button.',
+    instruction: 'SWIPE down anywhere on the screen.',
     detail: 'Every fighter has one move nobody else has. It recharges after each use.',
     highlight: 'skill',
     icon: Sparkles,
@@ -137,9 +126,9 @@ export const LESSONS: Lesson[] = [
   {
     id: 'super',
     title: 'Super',
-    instruction: 'Land hits to charge the orange bar, then hit SUPER.',
+    instruction: 'Land hits to charge the orange bar, then press SUPER.',
     detail:
-      'Landing and taking damage charges your special. At full, a third button appears: a huge strike that beats a normal guard. It winds up slowly though — a sharp opponent can still block it, and a perfect parry cancels it completely.',
+      'Landing and taking damage charges your special. At full, your ATK button turns into SUPER: a huge strike that beats a normal guard. It winds up slowly though — a sharp opponent can still block it, and a perfect parry cancels it completely.',
     highlight: 'super',
     icon: Flame,
     need: 1,
